@@ -84,12 +84,18 @@ input:focus,textarea:focus,select:focus{border-color:#aab5bc}
 .node-tag{font:8px var(--mono);color:#b5c0c6;border:1px solid #3c474e;padding:2px 4px;max-width:105px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .node-status{margin-left:auto;font:8px var(--mono);color:#8f9ba3;white-space:nowrap}
 .node-status[data-status="done"]{color:#a8c0ac}.node-status[data-status="blocked"]{color:#c4a4a4}.node-status[data-status="active"]{color:#b9c3ca}
-.port{position:absolute;width:10px;height:10px;border:1px solid #9aa6ad;background:#1c2328;border-radius:50%;top:50%;transform:translateY(-50%);z-index:5;cursor:crosshair}
-.port:hover,.port.connecting{background:#e4e8ea;border-color:#e4e8ea;box-shadow:0 0 0 3px rgba(220,228,232,.12)}
-.port-in{left:-6px}.port-out{right:-6px}
-.edge-path{fill:none;stroke:#87939a;stroke-width:1.55;pointer-events:stroke;cursor:pointer}
-.edge-path.active{stroke:#eef2f4;stroke-width:2.6}
-.edge-path.filtered-out{opacity:.1}
+.connect-zone{position:absolute;z-index:7;background:transparent;touch-action:none;cursor:crosshair}
+.connect-zone::after{content:"";position:absolute;inset:5px;border-radius:4px;background:transparent;transition:background .12s,box-shadow .12s}
+.connect-zone:hover::after,.connect-zone.connecting::after{background:rgba(207,218,224,.22);box-shadow:0 0 0 1px rgba(207,218,224,.34)}
+.connect-top{left:13px;right:13px;top:-6px;height:13px}
+.connect-bottom{left:13px;right:13px;bottom:-6px;height:13px}
+.connect-left{top:13px;bottom:13px;left:-6px;width:13px}
+.connect-right{top:13px;bottom:13px;right:-6px;width:13px}
+.connect-zone.connecting::after{background:rgba(228,235,239,.5)}
+.edge-halo{fill:none;stroke:#0b0e10;stroke-width:5.2;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
+.edge-path{fill:none;stroke:#aab7bf;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;pointer-events:stroke;cursor:pointer}
+.edge-path.active{stroke:#f1f5f7;stroke-width:2.9}
+.edge-path.filtered-out,.edge-halo.filtered-out{opacity:.1}
 .edge-label-bg{fill:#171c20;stroke:#4b565e;stroke-width:1;pointer-events:all;cursor:pointer}
 .edge-label-text{font:9px var(--mono);fill:#d0d7dc;pointer-events:all;cursor:pointer}
 .edge-label.active .edge-label-bg{stroke:#cbd4da;fill:#252d32}
@@ -189,15 +195,27 @@ input:focus,textarea:focus,select:focus{border-color:#aab5bc}
       <div class="world" id="world">
         <svg id="edgeLayer" viewBox="0 0 5000 5000" xmlns="http://www.w3.org/2000/svg">
           <defs>
-            <marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="strokeWidth"><path d="M0,0 L8,4 L0,8 z" fill="#87939a"/></marker>
-            <marker id="arrowActive" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="strokeWidth"><path d="M0,0 L8,4 L0,8 z" fill="#eef2f4"/></marker>
+            <marker id="edgeStart" markerWidth="10" markerHeight="10" refX="1" refY="5" orient="auto" markerUnits="userSpaceOnUse" viewBox="0 0 10 10">
+              <circle cx="5" cy="5" r="3.5" fill="#d5e0e6" stroke="#101416" stroke-width="1.7"/>
+              <circle cx="5" cy="5" r="1.1" fill="#344149"/>
+            </marker>
+            <marker id="edgeStartActive" markerWidth="11" markerHeight="11" refX="1.5" refY="5.5" orient="auto" markerUnits="userSpaceOnUse" viewBox="0 0 11 11">
+              <circle cx="5.5" cy="5.5" r="4" fill="#f3f6f7" stroke="#101416" stroke-width="1.5"/>
+              <circle cx="5.5" cy="5.5" r="1.35" fill="#53616a"/>
+            </marker>
+            <marker id="arrow" markerWidth="13" markerHeight="13" refX="11.5" refY="6.5" orient="auto" markerUnits="userSpaceOnUse" viewBox="0 0 13 13">
+              <path d="M1,1 L12,6.5 L1,12 z" fill="#d5e0e6" stroke="#101416" stroke-width="1.35" stroke-linejoin="round"/>
+            </marker>
+            <marker id="arrowActive" markerWidth="14" markerHeight="14" refX="12.5" refY="7" orient="auto" markerUnits="userSpaceOnUse" viewBox="0 0 14 14">
+              <path d="M1,1 L13,7 L1,13 z" fill="#ffffff" stroke="#101416" stroke-width="1.35" stroke-linejoin="round"/>
+            </marker>
           </defs>
           <g id="edgesGroup"></g>
           <path id="tempEdge" class="temp-edge" d="" style="display:none"/>
         </svg>
         <div id="nodesLayer"></div>
       </div>
-      <div class="empty-hint" id="emptyHint"><strong>↗</strong><p>ДОБАВЬ БЛОК И СОЕДИНИ ЕГО С ДРУГИМИ</p><small>Двойной щелчок — новый блок.<br>Формулы вводятся в LaTeX: $…$ или $$…$$.<br>Пробел + перемещение — панорама; колесо — масштаб.</small></div>
+      <div class="empty-hint" id="emptyHint"><strong>↗</strong><p>ДОБАВЬ БЛОК И СОЕДИНИ ЕГО С ДРУГИМИ</p><small>Двойной щелчок — новый блок.<br>Формулы вводятся в LaTeX: $…$ или $$…$$.<br>Потяни за любую сторону карточки и отпусти на стороне другой карточки — связь. Пробел + перемещение — панорама; колесо — масштаб.</small></div>
     </section>
     <aside class="inspector" id="inspector" aria-label="Редактор элемента">
       <div class="inspector-head"><strong id="inspectorTitle">Новый блок</strong><span id="inspectorMode">ЭЛЕМЕНТ</span><button id="closeInspectorBtn" class="quiet" aria-label="Закрыть">×</button></div>
@@ -624,7 +642,12 @@ l0,-`+(t+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
     if(!relation){relation=raw.type==='necessary'?'depends':raw.type==='iff'?'related':raw.type==='sufficient'?'supports':'related';}
     if(!RELATIONS.some(item=>item[0]===relation))relation='related';
     const label=String(raw.label??'').trim()||(raw.type?({necessary:'необходимо для',iff:'эквивалентно',sufficient:'подтверждает'}[raw.type]||relationLabel(relation)):relationLabel(relation));
-    return{id,from,to,relation,label,note:String(raw.note??'')};
+    const normalizeAnchor=value=>{
+      if(!value||!['top','right','bottom','left'].includes(value.side))return null;
+      const offset=Number(value.offset);
+      return{side:value.side,offset:Number.isFinite(offset)?clamp(offset,.08,.92):.5};
+    };
+    return{id,from,to,relation,label,note:String(raw.note??''),fromAnchor:normalizeAnchor(raw.fromAnchor),toAnchor:normalizeAnchor(raw.toAnchor)};
   }
   function loadBoard(data){
     if(!data||!Array.isArray(data.nodes)||!Array.isArray(data.edges))throw new Error('Файл не похож на карту связей');
@@ -662,24 +685,130 @@ l0,-`+(t+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
       if(/\$\$|\\\[/.test(node.title+'\n'+node.content))el.classList.add('math-heavy');
       preview.addEventListener('wheel',ev=>ev.stopPropagation(),{passive:true});
       const meta=document.createElement('div');meta.className='node-meta';(node.tags||[]).slice(0,3).forEach(tag=>{const chip=document.createElement('span');chip.className='node-tag';chip.textContent=tag;meta.appendChild(chip);});const status=document.createElement('span');status.className='node-status';status.dataset.status=node.status;status.textContent=STATUS_LABEL[node.status]||'черновик';meta.appendChild(status);
-      const portIn=document.createElement('div');portIn.className='port port-in';portIn.title='Входящая связь';portIn.dataset.nodeId=node.id;
-      const portOut=document.createElement('div');portOut.className='port port-out';portOut.title='Потянуть для создания связи';portOut.dataset.nodeId=node.id;
-      el.append(head,body,meta,portIn,portOut);nodesLayer.appendChild(el);
+      const connectZones=['top','right','bottom','left'].map(side=>{
+        const zone=document.createElement('div');zone.className=`connect-zone connect-${side}`;zone.dataset.nodeId=node.id;zone.dataset.side=side;
+        zone.title=`Создать связь с этой стороны · ${({top:'верх',right:'право',bottom:'низ',left:'лево'})[side]}`;
+        el.appendChild(zone);return zone;
+      });
+      el.insertBefore(head,el.firstChild);el.insertBefore(body,head.nextSibling);el.appendChild(meta);nodesLayer.appendChild(el);
       head.addEventListener('pointerdown',ev=>{if(ev.target.closest('button'))return;startNodeDrag(ev,node.id);});
       head.querySelector('.edit-node').addEventListener('click',ev=>{ev.stopPropagation();openNodeEditor(node.id);});
       head.querySelector('.duplicate-node').addEventListener('click',ev=>{ev.stopPropagation();duplicateNode(node.id);});
       body.addEventListener('pointerdown',ev=>{setNodeSelection(node.id,ev.shiftKey||ev.ctrlKey||ev.metaKey);});
       body.addEventListener('dblclick',ev=>{ev.stopPropagation();openNodeEditor(node.id);});
-      [portIn,portOut].forEach(port=>port.addEventListener('pointerdown',ev=>{ev.stopPropagation();ev.preventDefault();beginConnection(node.id,port); }));
+      connectZones.forEach(zone=>zone.addEventListener('pointerdown',ev=>{ev.stopPropagation();ev.preventDefault();beginConnection(node.id,zone,ev);}));
     }
     updateSelectionUI();applyFilters();
   }
-  function nodeAnchor(id,side){const node=getNode(id);if(!node)return null;const el=nodesLayer.querySelector(`[data-node-id="${id}"].node`);const width=el?.offsetWidth||292,height=el?.offsetHeight||120;return{x:side==='out'?node.x+width:node.x,y:node.y+height/2};}
-  function renderEdges(){
-    let markup='';
-    for(const edge of state.edges){const a=nodeAnchor(edge.from,'out'),b=nodeAnchor(edge.to,'in');if(!a||!b)continue;const dx=Math.max(50,Math.abs(b.x-a.x)*.42),d=`M ${a.x} ${a.y} C ${a.x+dx} ${a.y}, ${b.x-dx} ${b.y}, ${b.x} ${b.y}`;const active=edge.id===state.selectedEdge,label=edge.label||relationLabel(edge.relation);const width=clamp(label.length*5.7+16,52,190),midX=(a.x+b.x)/2,midY=(a.y+b.y)/2-8;
-      markup+=`<path class="edge-hit" data-edge-id="${edge.id}" d="${d}"/><path class="edge-path${active?' active':''}" data-edge-id="${edge.id}" d="${d}" marker-end="url(#${active?'arrowActive':'arrow'})"/><g class="edge-label${active?' active':''}" data-edge-id="${edge.id}"><rect class="edge-label-bg" x="${midX-width/2}" y="${midY-10}" width="${width}" height="17"/><text class="edge-label-text" x="${midX}" y="${midY+2}" text-anchor="middle">${escapeHTML(label.length>30?label.slice(0,28)+'…':label)}</text></g>`;
+  const SIDE_NORMAL={top:{x:0,y:-1},right:{x:1,y:0},bottom:{x:0,y:1},left:{x:-1,y:0}};
+  const ROUTE_CLEARANCE=20;
+  let nodeRectCache=null;
+  function nodeRect(id){
+    if(nodeRectCache?.has(id))return nodeRectCache.get(id);
+    const node=getNode(id);if(!node)return null;
+    const el=nodesLayer.querySelector(`[data-node-id="${id}"].node`);
+    return{x:node.x,y:node.y,w:el?.offsetWidth||292,h:el?.offsetHeight||120};
+  }
+  function sideAnchor(rect,side,offset=.5){
+    const t=clamp(Number(offset)||.5,.08,.92),normal=SIDE_NORMAL[side];if(!normal)return null;
+    if(side==='top')return{x:rect.x+rect.w*t,y:rect.y,side,normal};
+    if(side==='bottom')return{x:rect.x+rect.w*t,y:rect.y+rect.h,side,normal};
+    if(side==='left')return{x:rect.x,y:rect.y+rect.h*t,side,normal};
+    return{x:rect.x+rect.w,y:rect.y+rect.h*t,side,normal};
+  }
+  function autoSideOffset(rect,side,target){return side==='top'||side==='bottom'?clamp((target.x-rect.x)/Math.max(1,rect.w),.16,.84):clamp((target.y-rect.y)/Math.max(1,rect.h),.16,.84);}
+  function automaticAnchors(edge,rectA,rectB){
+    const ca={x:rectA.x+rectA.w/2,y:rectA.y+rectA.h/2},cb={x:rectB.x+rectB.w/2,y:rectB.y+rectB.h/2};
+    const dx=cb.x-ca.x,dy=cb.y-ca.y;
+    let fromSide,toSide;
+    if(Math.abs(dx)>=Math.abs(dy)){fromSide=dx>=0?'right':'left';toSide=dx>=0?'left':'right';}
+    else{fromSide=dy>=0?'bottom':'top';toSide=dy>=0?'top':'bottom';}
+    const from=edge.fromAnchor||{side:fromSide,offset:autoSideOffset(rectA,fromSide,cb)};
+    const to=edge.toAnchor||{side:toSide,offset:autoSideOffset(rectB,toSide,ca)};
+    return{a:sideAnchor(rectA,from.side,from.offset),b:sideAnchor(rectB,to.side,to.offset)};
+  }
+  function pointInRect(point,rect,pad=0){return point.x>rect.x-pad&&point.x<rect.x+rect.w+pad&&point.y>rect.y-pad&&point.y<rect.y+rect.h+pad;}
+  function bezierPoint(a,c1,c2,b,t){const u=1-t;return{x:u*u*u*a.x+3*u*u*t*c1.x+3*u*t*t*c2.x+t*t*t*b.x,y:u*u*u*a.y+3*u*u*t*c1.y+3*u*t*t*c2.y+t*t*t*b.y};}
+  function bezierLength(a,c1,c2,b){let length=0,prev=a;for(let i=1;i<=28;i++){const p=bezierPoint(a,c1,c2,b,i/28);length+=Math.hypot(p.x-prev.x,p.y-prev.y);prev=p;}return length;}
+  function curveHitsCards(a,c1,c2,b,fromId,toId){
+    // A connection must leave its source and enter its target from outside.
+    // Other cards are deliberately not obstacles: their DOM layer sits above
+    // the edge layer, so a line may visually pass behind an unrelated card.
+    const protectedIds=new Set([fromId,toId]);
+    const rects=state.nodes.filter(node=>protectedIds.has(node.id)).map(node=>({id:node.id,rect:nodeRect(node.id)})).filter(item=>item.rect);
+    for(let i=1;i<40;i++){
+      const p=bezierPoint(a,c1,c2,b,i/40);
+      for(const item of rects)if(pointInRect(p,item.rect,1.25))return true;
     }
+    return false;
+  }
+  function curvedPath(a,b,fromId,toId,edgeId){
+    const dx=b.x-a.x,dy=b.y-a.y,distance=Math.max(1,Math.hypot(dx,dy)),perp={x:-dy/distance,y:dx/distance};
+    const forward=Math.max(42,Math.min(170,distance*.36));
+    const bends=edgeId%2?[48,-48,76,-76,112,-112,150,-150]:[-48,48,-76,76,-112,112,-150,150];
+    let best=null;
+    for(const bend of bends){
+      const c1={x:a.x+a.normal.x*forward+perp.x*bend,y:a.y+a.normal.y*forward+perp.y*bend};
+      const c2={x:b.x+b.normal.x*forward+perp.x*bend,y:b.y+b.normal.y*forward+perp.y*bend};
+      if(curveHitsCards(a,c1,c2,b,fromId,toId))continue;
+      const length=bezierLength(a,c1,c2,b),score=length+Math.abs(bend)*.18;
+      if(!best||score<best.score)best={d:`M ${a.x} ${a.y} C ${c1.x} ${c1.y}, ${c2.x} ${c2.y}, ${b.x} ${b.y}`,mid:bezierPoint(a,c1,c2,b,.5),score};
+    }
+    return best;
+  }
+  function segmentCrossesRect(a,b,rect){
+    const inset=1.5,left=rect.x+inset,right=rect.x+rect.w-inset,top=rect.y+inset,bottom=rect.y+rect.h-inset;
+    let t0=0,t1=1;const dx=b.x-a.x,dy=b.y-a.y;
+    const clip=(p,q)=>{if(Math.abs(p)<1e-9)return q>=0;const r=q/p;if(p<0){if(r>t1)return false;if(r>t0)t0=r;}else{if(r<t0)return false;if(r<t1)t1=r;}return true;};
+    if(!clip(-dx,a.x-left)||!clip(dx,right-a.x)||!clip(-dy,a.y-top)||!clip(dy,bottom-a.y))return false;
+    return t1-t0>1e-4&&t1>1e-4&&t0<.9999;
+  }
+  function routeAroundCards(start,end,fromId,toId){
+    // Fallback router protects only the two cards actually connected by this
+    // edge. Every other card may cover the line, which makes the layering clear.
+    const protectedIds=new Set([fromId,toId]);
+    const obstacles=state.nodes.filter(node=>protectedIds.has(node.id)).map(node=>({id:node.id,rect:nodeRect(node.id)})).filter(item=>item.rect);
+    const pad=ROUTE_CLEARANCE,waypointPad=pad+24;
+    const rects=obstacles.map(o=>({x:o.rect.x-pad,y:o.rect.y-pad,w:o.rect.w+pad*2,h:o.rect.h+pad*2}));
+    const points=[start,end];
+    for(const o of obstacles){const r=o.rect,x1=r.x-waypointPad,x2=r.x+r.w+waypointPad,y1=r.y-waypointPad,y2=r.y+r.h+waypointPad;for(const p of [{x:x1,y:y1},{x:x2,y:y1},{x:x2,y:y2},{x:x1,y:y2}])if(!rects.some(ob=>pointInRect(p,ob)))points.push(p);}
+    const count=points.length,dist=Array(count).fill(Infinity),prev=Array(count).fill(-1),used=Array(count).fill(false),adj=Array.from({length:count},()=>[]);
+    for(let i=0;i<count;i++)for(let j=i+1;j<count;j++){let clear=true;for(const r of rects){if(segmentCrossesRect(points[i],points[j],r)){clear=false;break;}}if(clear){const w=Math.hypot(points[i].x-points[j].x,points[i].y-points[j].y);adj[i].push([j,w]);adj[j].push([i,w]);}}
+    dist[0]=0;
+    for(let step=0;step<count;step++){let u=-1,best=Infinity;for(let i=0;i<count;i++)if(!used[i]&&dist[i]<best){best=dist[i];u=i;}if(u<0||u===1)break;used[u]=true;for(const [v,w] of adj[u])if(!used[v]&&dist[u]+w<dist[v]){dist[v]=dist[u]+w;prev[v]=u;}}
+    if(!Number.isFinite(dist[1]))return null;
+    const path=[];for(let at=1;at!==-1;at=prev[at])path.push(points[at]);path.reverse();return path;
+  }
+  function roundedPolyline(points,radius=24){
+    if(points.length<2)return'';let d=`M ${points[0].x} ${points[0].y}`;
+    for(let i=1;i<points.length-1;i++){
+      const prev=points[i-1],p=points[i],next=points[i+1],d1=Math.hypot(p.x-prev.x,p.y-prev.y),d2=Math.hypot(next.x-p.x,next.y-p.y);if(d1<1||d2<1)continue;
+      const r=Math.min(radius,d1*.42,d2*.42),before={x:p.x+(prev.x-p.x)*r/d1,y:p.y+(prev.y-p.y)*r/d1},after={x:p.x+(next.x-p.x)*r/d2,y:p.y+(next.y-p.y)*r/d2};
+      d+=` L ${before.x} ${before.y} Q ${p.x} ${p.y} ${after.x} ${after.y}`;
+    }
+    const last=points[points.length-1];d+=` L ${last.x} ${last.y}`;return d;
+  }
+  function polylineMidpoint(points){let total=0;const lengths=[];for(let i=1;i<points.length;i++){const length=Math.hypot(points[i].x-points[i-1].x,points[i].y-points[i-1].y);lengths.push(length);total+=length;}let target=total/2;for(let i=1;i<points.length;i++){const length=lengths[i-1];if(target<=length){const t=length?target/length:0;return{x:points[i-1].x+(points[i].x-points[i-1].x)*t,y:points[i-1].y+(points[i].y-points[i-1].y)*t};}target-=length;}return points[Math.floor(points.length/2)];}
+  function edgeGeometry(edge){
+    const rectA=nodeRect(edge.from),rectB=nodeRect(edge.to);if(!rectA||!rectB)return null;
+    const anchors=automaticAnchors(edge,rectA,rectB);if(!anchors.a||!anchors.b)return null;
+    const curved=curvedPath(anchors.a,anchors.b,edge.from,edge.to,edge.id);if(curved)return{d:curved.d,mid:curved.mid};
+    const lead=42,aLead={x:anchors.a.x+anchors.a.normal.x*lead,y:anchors.a.y+anchors.a.normal.y*lead},bLead={x:anchors.b.x+anchors.b.normal.x*lead,y:anchors.b.y+anchors.b.normal.y*lead};
+    const route=routeAroundCards(aLead,bLead,edge.from,edge.to);
+    if(route){const points=[anchors.a,...route,anchors.b];return{d:roundedPolyline(points,27),mid:polylineMidpoint(points)};}
+    // Last-resort smooth route: give the curve progressively more room around nearby nodes.
+    for(const bend of [180,-180,260,-260,360,-360,500,-500,700,-700,950,-950,1250,-1250]){const dx=anchors.b.x-anchors.a.x,dy=anchors.b.y-anchors.a.y,length=Math.max(1,Math.hypot(dx,dy)),perp={x:-dy/length,y:dx/length},control=Math.max(60,Math.min(190,length*.4));const c1={x:anchors.a.x+anchors.a.normal.x*control+perp.x*bend,y:anchors.a.y+anchors.a.normal.y*control+perp.y*bend},c2={x:anchors.b.x+anchors.b.normal.x*control+perp.x*bend,y:anchors.b.y+anchors.b.normal.y*control+perp.y*bend};if(!curveHitsCards(anchors.a,c1,c2,anchors.b,edge.from,edge.to))return{d:`M ${anchors.a.x} ${anchors.a.y} C ${c1.x} ${c1.y}, ${c2.x} ${c2.y}, ${anchors.b.x} ${anchors.b.y}`,mid:bezierPoint(anchors.a,c1,c2,anchors.b,.5)};}
+    return{d:roundedPolyline([anchors.a,aLead,bLead,anchors.b],18),mid:{x:(aLead.x+bLead.x)/2,y:(aLead.y+bLead.y)/2}};
+  }
+  function renderEdges(){
+    const previousCache=nodeRectCache;
+    nodeRectCache=new Map(state.nodes.map(node=>{const el=nodesLayer.querySelector(`[data-node-id="${node.id}"].node`);return[node.id,{x:node.x,y:node.y,w:el?.offsetWidth||292,h:el?.offsetHeight||120}];}));
+    let markup='';
+    try{
+      for(const edge of state.edges){const geometry=edgeGeometry(edge);if(!geometry)continue;const {d,mid}=geometry,active=edge.id===state.selectedEdge,label=edge.label||relationLabel(edge.relation);const width=clamp(label.length*5.7+16,52,190),midX=mid.x,midY=mid.y-8;
+        markup+=`<path class="edge-hit" data-edge-id="${edge.id}" d="${d}"/><path class="edge-halo" data-edge-id="${edge.id}" d="${d}"/><path class="edge-path${active?' active':''}" data-edge-id="${edge.id}" d="${d}" marker-start="url(#${active?'edgeStartActive':'edgeStart'})" marker-end="url(#${active?'arrowActive':'arrow'})"/><g class="edge-label${active?' active':''}" data-edge-id="${edge.id}"><rect class="edge-label-bg" x="${midX-width/2}" y="${midY-10}" width="${width}" height="17"/><text class="edge-label-text" x="${midX}" y="${midY+2}" text-anchor="middle">${escapeHTML(label.length>30?label.slice(0,28)+'…':label)}</text></g>`;
+      }
+    }finally{nodeRectCache=previousCache;}
     edgesGroup.innerHTML=markup;
     edgesGroup.querySelectorAll('[data-edge-id]').forEach(el=>el.addEventListener('click',ev=>{ev.stopPropagation();const id=Number(el.dataset.edgeId);selectEdge(id,true);}));
     applyFilters();
@@ -699,17 +828,36 @@ l0,-`+(t+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
   function deleteNode(id){state.nodes=state.nodes.filter(n=>n.id!==id);state.edges=state.edges.filter(e=>e.from!==id&&e.to!==id);state.selection=state.selection.filter(v=>v!==id);state.selected=state.selection.at(-1)??null;if(state.editing===id)closeInspector();renderAll();scheduleSave();}
   function deleteSelection(){if(!state.selection.length)return;const ids=new Set(state.selection);state.nodes=state.nodes.filter(n=>!ids.has(n.id));state.edges=state.edges.filter(e=>!ids.has(e.from)&&!ids.has(e.to));state.selection=[];state.selected=null;renderAll();scheduleSave();closeInspector();}
   function startNodeDrag(ev,id){if(ev.button!==0)return;ev.preventDefault();setNodeSelection(id,ev.shiftKey||ev.ctrlKey||ev.metaKey);if(!state.selection.includes(id))return;const p=screenToWorld(ev.clientX,ev.clientY);state.dragging={offsets:state.selection.map(nodeId=>{const node=getNode(nodeId);return{id:nodeId,dx:p.x-node.x,dy:p.y-node.y};})};}
-  function beginConnection(id,port){state.connecting={from:id};port.classList.add('connecting');setNodeSelection(id,false);}
-  function createEdge(from,to){if(from===to)return;const existing=state.edges.find(e=>e.from===from&&e.to===to);if(existing){selectEdge(existing.id,true);showToast('Такая связь уже есть');return;}const id=state.nextEdgeId++;state.edges.push({id,from,to,relation:'related',label:'связано с',note:''});renderEdges();updateStatus();scheduleSave();selectEdge(id,true);}
+  function sideOffsetFromPointer(id,side,clientX,clientY){
+    const el=nodesLayer.querySelector(`[data-node-id="${id}"].node`);if(!el)return .5;const rect=el.getBoundingClientRect();
+    return side==='top'||side==='bottom'?clamp((clientX-rect.left)/Math.max(1,rect.width),.08,.92):clamp((clientY-rect.top)/Math.max(1,rect.height),.08,.92);
+  }
+  function beginConnection(id,zone,ev){
+    const side=zone.dataset.side,offset=sideOffsetFromPointer(id,side,ev.clientX,ev.clientY);
+    state.connecting={from:id,fromAnchor:{side,offset}};zone.classList.add('connecting');setNodeSelection(id,false);
+  }
+  function createEdge(from,to,fromAnchor,toAnchor){
+    if(from===to)return;const existing=state.edges.find(e=>e.from===from&&e.to===to);if(existing){selectEdge(existing.id,true);showToast('Такая связь уже есть');return;}
+    const id=state.nextEdgeId++;state.edges.push({id,from,to,relation:'related',label:'связано с',note:'',fromAnchor,toAnchor});renderEdges();updateStatus();scheduleSave();selectEdge(id,true);
+  }
   function onPointerMove(ev){
     if(state.dragging){const p=screenToWorld(ev.clientX,ev.clientY);for(const offset of state.dragging.offsets){const node=getNode(offset.id);if(node){node.x=p.x-offset.dx;node.y=p.y-offset.dy;const el=nodesLayer.querySelector(`[data-node-id="${node.id}"].node`);if(el){el.style.left=node.x+'px';el.style.top=node.y+'px';}}}renderEdges();}
     else if(state.panning){state.panX=state.panning.panX+(ev.clientX-state.panning.x);state.panY=state.panning.panY+(ev.clientY-state.panning.y);setTransform();}
-    else if(state.connecting){const p=screenToWorld(ev.clientX,ev.clientY),a=nodeAnchor(state.connecting.from,'out');if(a){const dx=Math.max(50,Math.abs(p.x-a.x)*.42);tempEdge.setAttribute('d',`M ${a.x} ${a.y} C ${a.x+dx} ${a.y}, ${p.x-dx} ${p.y}, ${p.x} ${p.y}`);tempEdge.style.display='block';}}
+    else if(state.connecting){
+      const p=screenToWorld(ev.clientX,ev.clientY),rect=nodeRect(state.connecting.from),anchor=rect?sideAnchor(rect,state.connecting.fromAnchor.side,state.connecting.fromAnchor.offset):null;
+      if(anchor){const dx=p.x-anchor.x,dy=p.y-anchor.y,length=Math.max(1,Math.hypot(dx,dy)),control=Math.max(44,Math.min(130,length*.34)),normal=anchor.normal,perp={x:-dy/length,y:dx/length},bend=26;
+        const c1={x:anchor.x+normal.x*control+perp.x*bend,y:anchor.y+normal.y*control+perp.y*bend},c2={x:p.x-dx/length*control+perp.x*bend,y:p.y-dy/length*control+perp.y*bend};
+        tempEdge.setAttribute('d',`M ${anchor.x} ${anchor.y} C ${c1.x} ${c1.y}, ${c2.x} ${c2.y}, ${p.x} ${p.y}`);tempEdge.style.display='block';}
+    }
   }
   function onPointerUp(ev){
     if(state.dragging){state.dragging=null;renderEdges();scheduleSave();}
     if(state.panning){state.panning=null;viewport.classList.remove('panning');scheduleSave();}
-    if(state.connecting){const port=ev.target.closest?.('.port');if(port){const to=Number(port.dataset.nodeId);createEdge(state.connecting.from,to);}state.connecting=null;tempEdge.style.display='none';nodesLayer.querySelectorAll('.port').forEach(p=>p.classList.remove('connecting'));}
+    if(state.connecting){
+      const zone=ev.target.closest?.('.connect-zone');
+      if(zone){const to=Number(zone.dataset.nodeId),side=zone.dataset.side,offset=sideOffsetFromPointer(to,side,ev.clientX,ev.clientY);createEdge(state.connecting.from,to,state.connecting.fromAnchor,{side,offset});}
+      state.connecting=null;tempEdge.style.display='none';nodesLayer.querySelectorAll('.connect-zone').forEach(item=>item.classList.remove('connecting'));
+    }
   }
   function closeInspector(){inspector.classList.remove('open');state.editing=null;state.editingEdge=null;}
   function openInspector(title,mode,body,actions){$('#inspectorTitle').textContent=title;$('#inspectorMode').textContent=mode;inspectorBody.innerHTML='';inspectorBody.appendChild(body);inspectorActions.innerHTML='';actions.forEach(action=>inspectorActions.appendChild(action));inspector.classList.add('open');}
