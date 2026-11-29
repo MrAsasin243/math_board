@@ -86,6 +86,12 @@ input:focus,textarea:focus,select:focus{border-color:#aab5bc}
 .node-tag{font:8px var(--mono);color:#b5c0c6;border:1px solid #3c474e;padding:2px 4px;max-width:105px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .node-status{margin-left:auto;font:8px var(--mono);color:#8f9ba3;white-space:nowrap}
 .node-status[data-status="done"]{color:#a8c0ac}.node-status[data-status="blocked"]{color:#c4a4a4}.node-status[data-status="active"]{color:#b9c3ca}
+.node-resize-handle{position:absolute;right:1px;bottom:1px;width:18px;height:18px;min-width:18px;padding:0;border:0;background:transparent;opacity:.28;cursor:nwse-resize;z-index:9;touch-action:none}
+.node-resize-handle::after{content:"";position:absolute;right:3px;bottom:3px;width:9px;height:9px;background:repeating-linear-gradient(135deg,transparent 0 2px,#9ca8af 2px 3px);clip-path:polygon(100% 0,100% 100%,0 100%)}
+.node:hover .node-resize-handle,.node.selected .node-resize-handle{opacity:.9}
+.node-resize-handle:hover{background:#30383e!important}
+.node.resized .node-body{flex:1;min-height:0;overflow:auto;scrollbar-width:thin}
+.node.resized .node-meta{flex-shrink:0}
 .connect-zone{position:absolute;z-index:7;background:transparent;touch-action:none;cursor:crosshair}
 .connect-zone::after{content:"";position:absolute;inset:5px;border-radius:4px;background:transparent;transition:background .12s,box-shadow .12s}
 .connect-zone:hover::after,.connect-zone.connecting::after{background:rgba(207,218,224,.22);box-shadow:0 0 0 1px rgba(207,218,224,.34)}
@@ -537,7 +543,7 @@ l0,-`+(t+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
     ['contradicts','противоречит'],['evaluates','оценивает'],['transforms','преобразует'],['implements','реализует'],
     ['calls','вызывает'],['feeds','передаёт данные в'],['custom','своя формулировка']
   ];
-  const state={nodes:[],edges:[],nextId:1,nextEdgeId:1,panX:0,panY:0,zoom:1,selected:null,selection:[],selectedEdge:null,editing:null,editingEdge:null,dragging:null,panning:null,connecting:null,spaceDown:false,saveTimer:null,toastTimer:null};
+  const state={nodes:[],edges:[],nextId:1,nextEdgeId:1,panX:0,panY:0,zoom:1,selected:null,selection:[],selectedEdge:null,editing:null,editingEdge:null,dragging:null,resizing:null,panning:null,connecting:null,spaceDown:false,saveTimer:null,toastTimer:null};
   const escapeHTML=value=>String(value??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
   const LATEX_OPTIONS={throwOnError:false,strict:'ignore',trust:false,output:'htmlAndMathml',macros:{'\\R':'\\mathbb{R}','\\N':'\\mathbb{N}','\\Z':'\\mathbb{Z}','\\Q':'\\mathbb{Q}','\\C':'\\mathbb{C}','\\E':'\\mathbb{E}','\\Var':'\\operatorname{Var}','\\Cov':'\\operatorname{Cov}'}};
   function renderLatex(source,display){
@@ -636,7 +642,7 @@ l0,-`+(t+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
     const legacyText=raw.content!==undefined?String(raw.content):(isLegacyMath?legacyParts.map(part=>`\\[\n${legacyMathToLatex(part)}\n\\]`).join('\n'):String(raw.expr??''));
     const tags=Array.isArray(raw.tags)?raw.tags.map(v=>String(v).trim()).filter(Boolean):String(raw.tags??'').split(',').map(v=>v.trim()).filter(Boolean);
     const kind=KIND_INFO[raw.kind]?raw.kind:'concept';
-    return{id,x:Number(raw.x)||0,y:Number(raw.y)||0,title:String(raw.title??`Блок ${id}`).trim()||`Блок ${id}`,kind,content:legacyText,tags:[...new Set(tags)].slice(0,16),status:['draft','active','done','blocked'].includes(raw.status)?raw.status:'draft',url:String(raw.url??''),aliases:Array.isArray(raw.aliases)?[...new Set(raw.aliases.map(Number).filter(v=>Number.isInteger(v)&&v>0&&v!==id))]:[]};
+    return{id,x:Number(raw.x)||0,y:Number(raw.y)||0,title:String(raw.title??`Блок ${id}`).trim()||`Блок ${id}`,kind,content:legacyText,tags:[...new Set(tags)].slice(0,16),status:['draft','active','done','blocked'].includes(raw.status)?raw.status:'draft',url:String(raw.url??''),aliases:Array.isArray(raw.aliases)?[...new Set(raw.aliases.map(Number).filter(v=>Number.isInteger(v)&&v>0&&v!==id))]:[],width:raw.width!==undefined&&raw.width!==null&&raw.width!==''&&Number.isFinite(Number(raw.width))?Math.min(820,Math.max(250,Number(raw.width))):null,height:raw.height!==undefined&&raw.height!==null&&raw.height!==''&&Number.isFinite(Number(raw.height))?Math.min(760,Math.max(132,Number(raw.height))):null};
   }
   function normalizeEdge(raw){
     const id=Number(raw.id),from=Number(raw.from),to=Number(raw.to);
@@ -682,7 +688,7 @@ l0,-`+(t+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
   function renderNodes(){
     nodesLayer.innerHTML='';
     for(const node of state.nodes){
-      const info=KIND_INFO[node.kind]||KIND_INFO.note;const el=document.createElement('article');el.className='node'+(state.selection.includes(node.id)?' selected':'');el.dataset.nodeId=node.id;el.style.left=node.x+'px';el.style.top=node.y+'px';el.style.setProperty('--node-accent',info.color);
+      const info=KIND_INFO[node.kind]||KIND_INFO.note;const el=document.createElement('article');el.className='node'+(state.selection.includes(node.id)?' selected':'');el.dataset.nodeId=node.id;el.style.left=node.x+'px';el.style.top=node.y+'px';el.style.setProperty('--node-accent',info.color);if(node.width)el.style.width=node.width+'px';if(node.height)el.style.height=node.height+'px';if(node.width||node.height)el.classList.add('resized');
       const head=document.createElement('div');head.className='node-head';head.innerHTML=`<span class="kind-mark"></span><span class="node-kind">${escapeHTML(info.label)}</span><div class="node-actions"><button class="node-action edit-node" title="Редактировать">✎</button><button class="node-action duplicate-node" title="Дублировать">⧉</button></div>`;
       const body=document.createElement('div');body.className='node-body';const title=document.createElement('div');title.className='node-title';title.innerHTML=renderRichText(node.title);body.appendChild(title);
       const preview=document.createElement('div');preview.className='node-preview'+(node.content?'':' empty');const txt=node.content.trim();preview.innerHTML=txt?renderRichText(txt):'Добавь описание, данные или вопрос';body.appendChild(preview);
@@ -694,10 +700,11 @@ l0,-`+(t+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
         zone.title=`Создать связь с этой стороны · ${({top:'верх',right:'право',bottom:'низ',left:'лево'})[side]}`;
         el.appendChild(zone);return zone;
       });
-      el.insertBefore(head,el.firstChild);el.insertBefore(body,head.nextSibling);el.appendChild(meta);nodesLayer.appendChild(el);
+      el.insertBefore(head,el.firstChild);el.insertBefore(body,head.nextSibling);el.appendChild(meta);const resizeHandle=document.createElement('button');resizeHandle.type='button';resizeHandle.className='node-resize-handle';resizeHandle.title='Изменить размер карточки · перетащить угол';resizeHandle.setAttribute('aria-label','Изменить размер карточки');el.appendChild(resizeHandle);nodesLayer.appendChild(el);
       head.addEventListener('pointerdown',ev=>{if(ev.target.closest('button'))return;startNodeDrag(ev,node.id);});
       head.querySelector('.edit-node').addEventListener('click',ev=>{ev.stopPropagation();openNodeEditor(node.id);});
       head.querySelector('.duplicate-node').addEventListener('click',ev=>{ev.stopPropagation();duplicateNode(node.id);});
+      resizeHandle.addEventListener('pointerdown',ev=>startNodeResize(ev,node.id));
       body.addEventListener('pointerdown',ev=>{setNodeSelection(node.id,ev.shiftKey||ev.ctrlKey||ev.metaKey);});
       body.addEventListener('dblclick',ev=>{ev.stopPropagation();openNodeEditor(node.id);});
       connectZones.forEach(zone=>zone.addEventListener('pointerdown',ev=>{ev.stopPropagation();ev.preventDefault();beginConnection(node.id,zone,ev);}));
@@ -841,7 +848,7 @@ l0,-`+(t+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
     clearTimeout(state.saveTimer);
     state.nodes=[];state.edges=[];state.nextId=1;state.nextEdgeId=1;
     state.selected=null;state.selection=[];state.selectedEdge=null;
-    state.editing=null;state.editingEdge=null;state.dragging=null;state.panning=null;state.connecting=null;state.spaceDown=false;
+    state.editing=null;state.editingEdge=null;state.dragging=null;state.resizing=null;state.panning=null;state.connecting=null;state.spaceDown=false;
     tempEdge.style.display='none';viewport.classList.remove('panning');
     closeInspector();
     $('#templateMenu').classList.remove('open');
@@ -851,6 +858,7 @@ l0,-`+(t+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
     showToast('Доска очищена · '+nodeCount+' '+nodeWord+', '+edgeCount+' '+edgeWord+' удалено');
   }
   function startNodeDrag(ev,id){if(ev.button!==0)return;ev.preventDefault();setNodeSelection(id,ev.shiftKey||ev.ctrlKey||ev.metaKey);if(!state.selection.includes(id))return;const p=screenToWorld(ev.clientX,ev.clientY);state.dragging={offsets:state.selection.map(nodeId=>{const node=getNode(nodeId);return{id:nodeId,dx:p.x-node.x,dy:p.y-node.y};})};}
+  function startNodeResize(ev,id){if(ev.button!==0)return;ev.preventDefault();ev.stopPropagation();const node=getNode(id),el=nodesLayer.querySelector(`[data-node-id="${id}"].node`);if(!node||!el)return;setNodeSelection(id,false);state.resizing={id,startX:ev.clientX,startY:ev.clientY,startWidth:el.offsetWidth,startHeight:el.offsetHeight};}
   function sideOffsetFromPointer(id,side,clientX,clientY){
     const el=nodesLayer.querySelector(`[data-node-id="${id}"].node`);if(!el)return .5;const rect=el.getBoundingClientRect();
     return side==='top'||side==='bottom'?clamp((clientX-rect.left)/Math.max(1,rect.width),.08,.92):clamp((clientY-rect.top)/Math.max(1,rect.height),.08,.92);
@@ -864,7 +872,17 @@ l0,-`+(t+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
     const id=state.nextEdgeId++;state.edges.push({id,from,to,relation:'related',label:'связано с',note:'',fromAnchor,toAnchor});renderEdges();updateStatus();scheduleSave();selectEdge(id,true);
   }
   function onPointerMove(ev){
-    if(state.dragging){const p=screenToWorld(ev.clientX,ev.clientY);for(const offset of state.dragging.offsets){const node=getNode(offset.id);if(node){node.x=p.x-offset.dx;node.y=p.y-offset.dy;const el=nodesLayer.querySelector(`[data-node-id="${node.id}"].node`);if(el){el.style.left=node.x+'px';el.style.top=node.y+'px';}}}renderEdges();}
+    if(state.resizing){
+      const resize=state.resizing,node=getNode(resize.id),el=nodesLayer.querySelector(`[data-node-id="${resize.id}"].node`);
+      if(node&&el){
+        const scale=Math.max(.2,state.zoom);
+        node.width=clamp(resize.startWidth+(ev.clientX-resize.startX)/scale,250,820);
+        node.height=clamp(resize.startHeight+(ev.clientY-resize.startY)/scale,132,760);
+        el.style.width=node.width+'px';el.style.height=node.height+'px';el.classList.add('resized');
+        renderEdges();
+      }
+    }
+    else if(state.dragging){const p=screenToWorld(ev.clientX,ev.clientY);for(const offset of state.dragging.offsets){const node=getNode(offset.id);if(node){node.x=p.x-offset.dx;node.y=p.y-offset.dy;const el=nodesLayer.querySelector(`[data-node-id="${node.id}"].node`);if(el){el.style.left=node.x+'px';el.style.top=node.y+'px';}}}renderEdges();}
     else if(state.panning){state.panX=state.panning.panX+(ev.clientX-state.panning.x);state.panY=state.panning.panY+(ev.clientY-state.panning.y);setTransform();}
     else if(state.connecting){
       const p=screenToWorld(ev.clientX,ev.clientY),rect=nodeRect(state.connecting.from),anchor=rect?sideAnchor(rect,state.connecting.fromAnchor.side,state.connecting.fromAnchor.offset):null;
@@ -874,6 +892,7 @@ l0,-`+(t+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
     }
   }
   function onPointerUp(ev){
+    if(state.resizing){state.resizing=null;renderEdges();scheduleSave();}
     if(state.dragging){state.dragging=null;renderEdges();scheduleSave();}
     if(state.panning){state.panning=null;viewport.classList.remove('panning');scheduleSave();}
     if(state.connecting){
