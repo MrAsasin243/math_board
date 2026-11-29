@@ -45,6 +45,8 @@ button.primary{background:#d4dade;color:#111518;border-color:#d4dade}
 button.primary:hover{background:#fff;border-color:#fff}
 button.quiet{background:transparent}
 button.danger{color:#d1b3b3}
+.topbar button.danger{border-color:#594949;color:#ddbaba}
+.topbar button.danger:hover{border-color:#a47777;background:#302426}
 input,textarea,select{border:1px solid #414a51;background:#111518;color:var(--ink);outline:none;border-radius:0}
 input:focus,textarea:focus,select:focus{border-color:#aab5bc}
 .app{height:100%;display:flex;flex-direction:column;background:var(--bg)}
@@ -172,6 +174,7 @@ input:focus,textarea:focus,select:focus{border-color:#aab5bc}
     <button class="primary" id="addNodeBtn" title="Создать блок (N)">＋ Блок</button>
     <button id="templateBtn" title="Добавить готовую структуру">Шаблон ▾</button>
     <button id="fitBtn" title="Вписать все блоки в поле">Вписать</button>
+    <button class="danger" id="clearBoardBtn" title="Удалить все блоки и связи" disabled>Очистить доску</button>
     <div class="top-spacer"></div>
     <span class="save-state" id="saveState">● локально</span>
     <button id="exportMdBtn" title="Экспорт карты в Markdown">MD ↓</button>
@@ -663,6 +666,7 @@ l0,-`+(t+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
     $('#nodeCount').textContent=`${state.nodes.length} ${pluralRu(state.nodes.length,'блок','блока','блоков')}`;
     $('#edgeCount').textContent=`${state.edges.length} ${pluralRu(state.edges.length,'связь','связи','связей')}`;
     emptyHint.style.display=state.nodes.length?'none':'block';
+    $('#clearBoardBtn').disabled=state.nodes.length===0&&state.edges.length===0;
     $('#saveState').textContent=localStorage.getItem(STORAGE_KEY)?'● локально':'● локально';
     updateSelectionUI();
   }
@@ -827,6 +831,25 @@ l0,-`+(t+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
   function duplicateNode(id){const original=getNode(id);if(!original)return;const copy={...original,id:state.nextId++,x:original.x+38,y:original.y+38,title:original.title+' — копия',tags:[...(original.tags||[])],aliases:[]};state.nodes.push(copy);state.selection=[copy.id];state.selected=copy.id;renderAll();scheduleSave();openNodeEditor(copy.id);}
   function deleteNode(id){state.nodes=state.nodes.filter(n=>n.id!==id);state.edges=state.edges.filter(e=>e.from!==id&&e.to!==id);state.selection=state.selection.filter(v=>v!==id);state.selected=state.selection.at(-1)??null;if(state.editing===id)closeInspector();renderAll();scheduleSave();}
   function deleteSelection(){if(!state.selection.length)return;const ids=new Set(state.selection);state.nodes=state.nodes.filter(n=>!ids.has(n.id));state.edges=state.edges.filter(e=>!ids.has(e.from)&&!ids.has(e.to));state.selection=[];state.selected=null;renderAll();scheduleSave();closeInspector();}
+  function clearBoard(){
+    const nodeCount=state.nodes.length,edgeCount=state.edges.length;
+    if(!nodeCount&&!edgeCount)return;
+    const nodeWord=pluralRu(nodeCount,'карточка','карточки','карточек');
+    const edgeWord=pluralRu(edgeCount,'связь','связи','связей');
+    const message='Очистить всю доску?\n\nБудут удалены '+nodeCount+' '+nodeWord+' и '+edgeCount+' '+edgeWord+'.\n\nЭто действие нельзя отменить. Перед очисткой можно сохранить копию через «JSON ↓».';
+    if(!window.confirm(message))return;
+    clearTimeout(state.saveTimer);
+    state.nodes=[];state.edges=[];state.nextId=1;state.nextEdgeId=1;
+    state.selected=null;state.selection=[];state.selectedEdge=null;
+    state.editing=null;state.editingEdge=null;state.dragging=null;state.panning=null;state.connecting=null;state.spaceDown=false;
+    tempEdge.style.display='none';viewport.classList.remove('panning');
+    closeInspector();
+    $('#templateMenu').classList.remove('open');
+    $('#searchInput').value='';$('#kindFilter').value='all';$('#statusFilter').value='all';
+    state.zoom=1;state.panX=viewport.clientWidth/2-WORLD_SIZE/2;state.panY=viewport.clientHeight/2-WORLD_SIZE/2;
+    renderAll();setTransform();scheduleSave();
+    showToast('Доска очищена · '+nodeCount+' '+nodeWord+', '+edgeCount+' '+edgeWord+' удалено');
+  }
   function startNodeDrag(ev,id){if(ev.button!==0)return;ev.preventDefault();setNodeSelection(id,ev.shiftKey||ev.ctrlKey||ev.metaKey);if(!state.selection.includes(id))return;const p=screenToWorld(ev.clientX,ev.clientY);state.dragging={offsets:state.selection.map(nodeId=>{const node=getNode(nodeId);return{id:nodeId,dx:p.x-node.x,dy:p.y-node.y};})};}
   function sideOffsetFromPointer(id,side,clientX,clientY){
     const el=nodesLayer.querySelector(`[data-node-id="${id}"].node`);if(!el)return .5;const rect=el.getBoundingClientRect();
@@ -986,6 +1009,7 @@ d &= e + f
 
   $('#addNodeBtn').addEventListener('click',()=>createNodeNearCenter());
   $('#fitBtn').addEventListener('click',fitAll);
+  $('#clearBoardBtn').addEventListener('click',clearBoard);
   $('#templateBtn').addEventListener('click',()=>$('#templateMenu').classList.toggle('open'));
   $('#templateMenu').querySelectorAll('[data-template]').forEach(button=>button.addEventListener('click',()=>{addTemplate(button.dataset.template);$('#templateMenu').classList.remove('open');}));
   $('#closeInspectorBtn').addEventListener('click',closeInspector);
