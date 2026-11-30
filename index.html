@@ -219,6 +219,12 @@ input:focus,textarea:focus,select:focus{border-color:#aab5bc}
             <marker id="arrowActive" markerWidth="14" markerHeight="14" refX="12.5" refY="7" orient="auto" markerUnits="userSpaceOnUse" viewBox="0 0 14 14">
               <path d="M1,1 L13,7 L1,13 z" fill="#ffffff" stroke="#101416" stroke-width="1.35" stroke-linejoin="round"/>
             </marker>
+            <marker id="arrowBoth" markerWidth="13" markerHeight="13" refX="11.5" refY="6.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse" viewBox="0 0 13 13">
+              <path d="M1,1 L12,6.5 L1,12 z" fill="#d5e0e6" stroke="#101416" stroke-width="1.35" stroke-linejoin="round"/>
+            </marker>
+            <marker id="arrowBothActive" markerWidth="14" markerHeight="14" refX="12.5" refY="7" orient="auto-start-reverse" markerUnits="userSpaceOnUse" viewBox="0 0 14 14">
+              <path d="M1,1 L13,7 L1,13 z" fill="#ffffff" stroke="#101416" stroke-width="1.35" stroke-linejoin="round"/>
+            </marker>
           </defs>
           <g id="edgesGroup"></g>
           <path id="tempEdge" class="temp-edge" d="" style="display:none"/>
@@ -539,7 +545,7 @@ l0,-`+(t+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
   };
   const STATUS_LABEL={draft:'черновик',active:'в работе',done:'готово',blocked:'проблема'};
   const RELATIONS=[
-    ['related','связано с'],['depends','зависит от'],['contains','содержит'],['part_of','является частью'],
+    ['related','связано с'],['equivalent','равносильно'],['depends','зависит от'],['contains','содержит'],['part_of','является частью'],
     ['uses','использует'],['produces','порождает'],['derived','получено из'],['supports','подтверждает'],
     ['contradicts','противоречит'],['evaluates','оценивает'],['transforms','преобразует'],['implements','реализует'],
     ['calls','вызывает'],['feeds','передаёт данные в'],['custom','своя формулировка']
@@ -649,9 +655,10 @@ l0,-`+(t+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
     const id=Number(raw.id),from=Number(raw.from),to=Number(raw.to);
     if(!Number.isInteger(id)||id<1||!Number.isInteger(from)||!Number.isInteger(to)||from===to)throw new Error('Некорректная связь');
     let relation=raw.relation;
-    if(!relation){relation=raw.type==='necessary'?'depends':raw.type==='iff'?'related':raw.type==='sufficient'?'supports':'related';}
+    if(!relation){relation=raw.type==='necessary'?'depends':raw.type==='iff'?'equivalent':raw.type==='sufficient'?'supports':'related';}
+    if(relation==='iff'||(relation==='related'&&String(raw.label??'').trim()==='эквивалентно'))relation='equivalent';
     if(!RELATIONS.some(item=>item[0]===relation))relation='related';
-    const label=String(raw.label??'').trim()||(raw.type?({necessary:'необходимо для',iff:'эквивалентно',sufficient:'подтверждает'}[raw.type]||relationLabel(relation)):relationLabel(relation));
+    const label=String(raw.label??'').trim()||(raw.type?({necessary:'необходимо для',iff:'равносильно',sufficient:'подтверждает'}[raw.type]||relationLabel(relation)):relationLabel(relation));
     const normalizeAnchor=value=>{
       if(!value||!['top','right','bottom','left'].includes(value.side))return null;
       const offset=Number(value.offset);
@@ -817,8 +824,8 @@ l0,-`+(t+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
     nodeRectCache=new Map(state.nodes.map(node=>{const el=nodesLayer.querySelector(`[data-node-id="${node.id}"].node`);return[node.id,{x:node.x,y:node.y,w:el?.offsetWidth||292,h:el?.offsetHeight||120}];}));
     let markup='';
     try{
-      for(const edge of state.edges){const geometry=edgeGeometry(edge);if(!geometry)continue;const {d,mid}=geometry,active=edge.id===state.selectedEdge,label=edge.label||relationLabel(edge.relation);const width=clamp(label.length*5.7+16,52,190),midX=mid.x,midY=mid.y-8;
-        markup+=`<path class="edge-hit" data-edge-id="${edge.id}" d="${d}"/><path class="edge-halo" data-edge-id="${edge.id}" d="${d}"/><path class="edge-path${active?' active':''}" data-edge-id="${edge.id}" d="${d}" marker-start="url(#${active?'edgeStartActive':'edgeStart'})" marker-end="url(#${active?'arrowActive':'arrow'})"/><g class="edge-label${active?' active':''}" data-edge-id="${edge.id}"><rect class="edge-label-bg" x="${midX-width/2}" y="${midY-10}" width="${width}" height="17"/><text class="edge-label-text" x="${midX}" y="${midY+2}" text-anchor="middle">${escapeHTML(label.length>30?label.slice(0,28)+'…':label)}</text></g>`;
+      for(const edge of state.edges){const geometry=edgeGeometry(edge);if(!geometry)continue;const {d,mid}=geometry,active=edge.id===state.selectedEdge,label=edge.label||relationLabel(edge.relation),startMarker=edge.relation==='equivalent'?(active?'arrowBothActive':'arrowBoth'):(active?'edgeStartActive':'edgeStart');const width=clamp(label.length*5.7+16,52,190),midX=mid.x,midY=mid.y-8;
+        markup+=`<path class="edge-hit" data-edge-id="${edge.id}" d="${d}"/><path class="edge-halo" data-edge-id="${edge.id}" d="${d}"/><path class="edge-path${active?' active':''}" data-edge-id="${edge.id}" d="${d}" marker-start="url(#${startMarker})" marker-end="url(#${active?'arrowActive':'arrow'})"/><g class="edge-label${active?' active':''}" data-edge-id="${edge.id}"><rect class="edge-label-bg" x="${midX-width/2}" y="${midY-10}" width="${width}" height="17"/><text class="edge-label-text" x="${midX}" y="${midY+2}" text-anchor="middle">${escapeHTML(label.length>30?label.slice(0,28)+'…':label)}</text></g>`;
       }
     }finally{nodeRectCache=previousCache;}
     edgesGroup.innerHTML=markup;
@@ -1021,7 +1028,7 @@ d &= e + f
     const byId=new Map(state.nodes.map(node=>[node.id,node]));const lines=['# Карта связей','',`Создано: ${new Date().toLocaleString('ru-RU')}`,'',`Элементов: ${state.nodes.length} · Связей: ${state.edges.length}`,'','## Содержание',''];
     for(const node of state.nodes)lines.push(`- [${node.id}] ${node.title} — ${kindLabel(node.kind)}`);
     lines.push('','## Элементы','');
-    for(const node of state.nodes){lines.push(`### [${node.id}] ${node.title}`,'',`- Тип: ${kindLabel(node.kind)}`,`- Статус: ${STATUS_LABEL[node.status]||node.status}`);if(node.tags.length)lines.push(`- Теги: ${node.tags.join(', ')}`);if(node.url)lines.push(`- Ссылка: ${node.url}`);lines.push('',node.content||'_Описание не добавлено._','','**Связи:**');const related=state.edges.filter(edge=>edge.from===node.id||edge.to===node.id);if(!related.length)lines.push('- Нет');for(const edge of related){const outgoing=edge.from===node.id,other=byId.get(outgoing?edge.to:edge.from);lines.push(`- ${outgoing?'→':'←'} ${edge.label}: [${other?.id??'?'}] ${other?.title??'Неизвестный блок'}${edge.note?` — ${edge.note}`:''}`);}lines.push('');}
+    for(const node of state.nodes){lines.push(`### [${node.id}] ${node.title}`,'',`- Тип: ${kindLabel(node.kind)}`,`- Статус: ${STATUS_LABEL[node.status]||node.status}`);if(node.tags.length)lines.push(`- Теги: ${node.tags.join(', ')}`);if(node.url)lines.push(`- Ссылка: ${node.url}`);lines.push('',node.content||'_Описание не добавлено._','','**Связи:**');const related=state.edges.filter(edge=>edge.from===node.id||edge.to===node.id);if(!related.length)lines.push('- Нет');for(const edge of related){const outgoing=edge.from===node.id,other=byId.get(outgoing?edge.to:edge.from),direction=edge.relation==='equivalent'?'↔':outgoing?'→':'←';lines.push(`- ${direction} ${edge.label}: [${other?.id??'?'}] ${other?.title??'Неизвестный блок'}${edge.note?` — ${edge.note}`:''}`);}lines.push('');}
     return lines.join('\n');
   }
   function downloadFile(filename,content,mime){const blob=new Blob([content],{type:mime});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=filename;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
