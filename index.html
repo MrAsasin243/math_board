@@ -68,7 +68,8 @@ input:focus,textarea:focus,select:focus{border-color:#aab5bc}
 .viewport.panning{cursor:grabbing}
 .world{position:absolute;left:0;top:0;width:5000px;height:5000px;transform-origin:0 0}
 #edgeLayer{position:absolute;inset:0;width:5000px;height:5000px;overflow:visible;pointer-events:none}
-#nodesLayer{position:absolute;inset:0;width:5000px;height:5000px}
+#nodesLayer{position:absolute;inset:0;width:5000px;height:5000px;pointer-events:none}
+#nodesLayer > .node{pointer-events:auto}
 .node{position:absolute;width:292px;min-height:112px;background:var(--node);border:1px solid #465159;border-left:3px solid var(--node-accent,#89949b);display:flex;flex-direction:column;z-index:2;user-select:none;color:var(--ink);box-shadow:0 4px 18px rgba(0,0,0,.12)}
 .node.selected{outline:1px solid #d2d9dd;outline-offset:3px;border-color:#aab4bb;z-index:3}
 .node.filtered-out{opacity:.16;filter:grayscale(.7)}
