@@ -45,6 +45,10 @@ $('#addNodeBtn').addEventListener('click',()=>createNodeNearCenter());
   window.MathBoard = Object.freeze({
     getBoard:()=>serializeBoard(),
     loadBoard:data=>loadBoard(data),
+    getSelection:()=>state.selection.length?[...state.selection]:(state.selected===null?[]:[state.selected]),
+    setWorkspaceLinks:links=>{workspaceLinksByCard.clear();for(const link of Array.isArray(links)?links:[]){const cardId=link?.source?.card_id;if(cardId!==null&&cardId!==undefined)workspaceLinksByCard.set(String(cardId),link);}renderNodes();},
+    setWorkspaceLinkHandler:handler=>{workspaceLinkHandler=typeof handler==='function'?handler:null;},
+    focusNode:id=>{const node=getNode(id);if(!node)return false;state.selection=[node.id];state.selected=node.id;state.selectedEdge=null;const width=node.width||292,height=node.height||180;state.panX=viewport.clientWidth/2-(node.x+width/2)*state.zoom;state.panY=viewport.clientHeight/2-(node.y+height/2)*state.zoom;renderNodes();renderEdges();setTransform();updateSelectionUI();return true;},
     subscribe:listener=>{if(typeof listener!=='function')throw new TypeError('Listener must be a function');boardChangeListeners.add(listener);return()=>boardChangeListeners.delete(listener);},
     notify:message=>showToast(String(message))
   });

@@ -32,6 +32,8 @@
   ];
   const state={nodes:[],edges:[],nextId:1,nextEdgeId:1,panX:0,panY:0,zoom:1,selected:null,selection:[],selectedEdge:null,editing:null,editingEdge:null,dragging:null,resizing:null,panning:null,connecting:null,spaceDown:false,saveTimer:null,toastTimer:null};
   const boardChangeListeners=new Set();
+  const workspaceLinksByCard=new Map();
+  let workspaceLinkHandler=null;
   const escapeHTML=value=>String(value??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
   const LATEX_OPTIONS={throwOnError:false,strict:'ignore',trust:false,output:'htmlAndMathml',macros:{'\\R':'\\mathbb{R}','\\N':'\\mathbb{N}','\\Z':'\\mathbb{Z}','\\Q':'\\mathbb{Q}','\\C':'\\mathbb{C}','\\E':'\\mathbb{E}','\\Var':'\\operatorname{Var}','\\Cov':'\\operatorname{Cov}'}};
   function renderLatex(source,display){

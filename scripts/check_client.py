@@ -21,10 +21,10 @@ def main() -> int:
     sources = [
         ("Math Board application bundle", load_app_source(ROOT)),
         ("Project manager", (ROOT / "src" / "project-manager.js").read_text(encoding="utf-8")),
+        ("Workspace manager", (ROOT / "src" / "workspace-manager.js").read_text(encoding="utf-8")),
+        ("Graph geometry core", (ROOT / "src" / "graph" / "geometry-core.js").read_text(encoding="utf-8")),
+        ("Board data model", (ROOT / "src" / "data" / "board-model.js").read_text(encoding="utf-8")),
     ]
-    geometry_core = ROOT / "src" / "graph" / "geometry-core.js"
-    if geometry_core.is_file():
-        sources.append(("Graph geometry core", geometry_core.read_text(encoding="utf-8")))
     with tempfile.TemporaryDirectory(prefix="math-board-check-") as temp:
         for index, (label, source) in enumerate(sources):
             path = Path(temp) / f"client-{index}.js"

@@ -66,6 +66,53 @@ class AuthApiTests(unittest.TestCase):
             projects = json.loads(response.read().decode("utf-8"))
         self.assertEqual(projects["projects"], [])
 
+    def test_workspace_api_keeps_boards_and_links_separate(self) -> None:
+        def call(path: str, method: str = "GET", body: dict | None = None):
+            data = None if body is None else json.dumps(body).encode("utf-8")
+            request = urllib.request.Request(
+                self.base + path, data=data, method=method,
+                headers={"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"},
+            )
+            with urllib.request.urlopen(request, timeout=3) as response:
+                return json.loads(response.read().decode("utf-8"))
+
+        source = call("/api/projects", "POST", {"name": "Старая доска", "data": sample_board()})
+        workspace = call("/api/workspaces", "POST", {"name": "Тестовый проект"})
+        imported = call(f"/api/workspaces/{workspace['id']}/import-projects/{source['id']}", "POST")
+        self.assertEqual(imported["name"], "Старая доска")
+        self.assertEqual(imported["data"], source["data"])
+        self.assertEqual(call(f"/api/projects/{source['id']}")["data"], source["data"])
+        board = call(f"/api/workspaces/{workspace['id']}/boards", "POST", {"name": "Доска"})
+        listed = call(f"/api/workspaces/{workspace['id']}/boards")
+        self.assertEqual([item["id"] for item in listed["boards"]], [imported["id"], board["id"]])
+        self.assertEqual(listed["boards"][0]["source_project_id"], source["id"])
+        renamed = call(
+            f"/api/workspaces/{workspace['id']}/boards/{board['id']}",
+            "PATCH", {"name": "Переименованная доска", "expected_revision": board["revision"]},
+        )
+        self.assertEqual(renamed["name"], "Переименованная доска")
+        self.assertEqual(renamed["data"]["nodes"], board["data"]["nodes"])
+        exported = call(f"/api/workspaces/{workspace['id']}/export")
+        self.assertEqual(exported["format"], "math-board-workspace")
+        self.assertEqual(len(exported["boards"]), 2)
+        self.assertEqual(exported["boards"][0]["source_project_id"], source["id"])
+
+    def test_workspace_api_can_delete_board(self) -> None:
+        def call(path: str, method: str = "GET", body: dict | None = None):
+            data = None if body is None else json.dumps(body).encode("utf-8")
+            request = urllib.request.Request(
+                self.base + path, data=data, method=method,
+                headers={"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"},
+            )
+            with urllib.request.urlopen(request, timeout=3) as response:
+                return json.loads(response.read().decode("utf-8"))
+
+        workspace = call("/api/workspaces", "POST", {"name": "Удаление через API"})
+        board = call(f"/api/workspaces/{workspace['id']}/boards", "POST", {"name": "Доска", "data": sample_board()})
+        result = call(f"/api/workspaces/{workspace['id']}/boards/{board['id']}", "DELETE")
+        self.assertTrue(result["deleted"])
+        self.assertEqual(call(f"/api/workspaces/{workspace['id']}/boards")["boards"], [])
+
 
 class FileOriginAuthTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -260,7 +307,7 @@ class StorageMigrationTests(unittest.TestCase):
         self.private.mkdir(parents=True)
         existing.write_text("user data", encoding="utf-8")
         folders = ensure_storage_layout(self.private.parent)
-        self.assertEqual(set(folders), {"projects", "backups", "settings", "logs"})
+        self.assertEqual(set(folders), {"projects", "workspaces", "backups", "settings", "logs"})
         self.assertTrue(all(path.is_dir() for path in folders.values()))
         self.assertEqual(existing.read_text(encoding="utf-8"), "user data")
 
@@ -412,3 +459,182 @@ class ApiTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WorkspaceStoreTests(unittest.TestCase):
+    def setUp(self) -> None:
+        from server import WorkspaceStore
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.store = WorkspaceStore(self.root / "workspaces")
+
+    def tearDown(self) -> None:
+        self.temp.cleanup()
+
+    def test_workspace_boards_and_links_are_separate_files(self) -> None:
+        workspace = self.store.create("Личная математика")
+        board_a = self.store.create_board(workspace["id"], "Общая структура", sample_board())
+        board_b = self.store.create_board(workspace["id"], "Анализ", sample_board())
+        directory = self.root / "workspaces" / workspace["id"]
+        self.assertTrue((directory / "manifest.json").is_file())
+        self.assertTrue((directory / "boards" / f"{board_a['id']}.json").is_file())
+        self.assertTrue((directory / "boards" / f"{board_b['id']}.json").is_file())
+        self.assertTrue((directory / "links.json").is_file())
+        self.assertEqual(len(self.store.list_boards(workspace["id"])), 2)
+
+    def test_delete_board_archives_board_and_removes_cross_workspace_links(self) -> None:
+        workspace_a = self.store.create("Проект А")
+        workspace_b = self.store.create("Проект Б")
+        source = self.store.create_board(workspace_a["id"], "Источник", sample_board())
+        legacy_store = ProjectStore(self.root / "legacy-projects")
+        legacy_source = legacy_store.create("Исходный старый проект", sample_board())
+        target = self.store.import_project(workspace_b["id"], legacy_store, legacy_source["id"])
+        link_a = {
+            "id": str(__import__("uuid").uuid4()), "kind": "board",
+            "source": {"workspace_id": workspace_a["id"], "board_id": source["id"], "card_id": 1},
+            "target": {"workspace_id": workspace_b["id"], "board_id": target["id"], "card_id": None},
+            "label": "На удаляемую доску",
+        }
+        link_b = {
+            "id": str(__import__("uuid").uuid4()), "kind": "board",
+            "source": {"workspace_id": workspace_b["id"], "board_id": target["id"], "card_id": 1},
+            "target": {"workspace_id": workspace_a["id"], "board_id": source["id"], "card_id": None},
+            "label": "С удаляемой доски",
+        }
+        self.store.set_links(workspace_a["id"], {"links": [link_a]})
+        self.store.set_links(workspace_b["id"], {"links": [link_b]})
+        target_path = self.root / "workspaces" / workspace_b["id"] / "boards" / f"{target['id']}.json"
+
+        result = self.store.delete_board(workspace_b["id"], target["id"])
+
+        self.assertTrue(result["deleted"])
+        self.assertEqual(result["removed_links"], 2)
+        self.assertNotIn(target["id"], self.store.get(workspace_b["id"])["board_ids"])
+        self.assertFalse(target_path.exists())
+        self.assertEqual(self.store.list_boards(workspace_b["id"]), [])
+        self.assertEqual(self.store.get_links(workspace_a["id"])["links"], [])
+        self.assertEqual(self.store.get_links(workspace_b["id"])["links"], [])
+        recovery = self.root / "workspaces" / workspace_b["id"] / "trash" / result["recovery_id"]
+        archived_board = json.loads((recovery / "board.json").read_text(encoding="utf-8"))
+        self.assertEqual(archived_board["id"], target["id"])
+        self.assertTrue((recovery / "manifest-before.json").is_file())
+        self.assertTrue((recovery / "links-before" / f"{workspace_a['id']}.json").is_file())
+        self.assertEqual(legacy_store.get(legacy_source["id"]), legacy_source)
+
+    def test_delete_board_rejects_malformed_link_store_without_removing_board(self) -> None:
+        workspace = self.store.create("Повреждённые связи")
+        board = self.store.create_board(workspace["id"], "Сохранить", sample_board())
+        links_path = self.root / "workspaces" / workspace["id"] / "links.json"
+        links_path.write_text("{broken", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "links file is damaged"):
+            self.store.delete_board(workspace["id"], board["id"])
+        self.assertEqual(self.store.get_board(workspace["id"], board["id"])["id"], board["id"])
+        self.assertIn(board["id"], self.store.get(workspace["id"])["board_ids"])
+
+    def test_board_update_does_not_rewrite_other_boards(self) -> None:
+        workspace = self.store.create("Проект")
+        first = self.store.create_board(workspace["id"], "Первая", sample_board())
+        second = self.store.create_board(workspace["id"], "Вторая", sample_board())
+        second_path = self.root / "workspaces" / workspace["id"] / "boards" / f"{second['id']}.json"
+        before = second_path.read_bytes()
+        changed = sample_board()
+        changed["nodes"][0]["title"] = "Изменено"
+        self.store.update_board(workspace["id"], first["id"], {"expected_revision": 1, "data": changed})
+        self.assertEqual(second_path.read_bytes(), before)
+
+    def test_links_are_stored_separately_and_support_cross_workspace_refs(self) -> None:
+        workspace_a = self.store.create("Проект А")
+        workspace_b = self.store.create("Проект Б")
+        board_a = self.store.create_board(workspace_a["id"], "Доска А", sample_board())
+        board_b = self.store.create_board(workspace_b["id"], "Доска Б")
+        link = {
+            "id": str(__import__("uuid").uuid4()), "kind": "board",
+            "source": {"workspace_id": workspace_a["id"], "board_id": board_a["id"], "card_id": 1},
+            "target": {"workspace_id": workspace_b["id"], "board_id": board_b["id"], "card_id": None},
+            "label": "Открыть связанную доску",
+        }
+        saved = self.store.set_links(workspace_a["id"], {"links": [link]})
+        self.assertEqual(saved["links"][0]["target"]["workspace_id"], workspace_b["id"])
+        self.assertEqual(self.store.get_links(workspace_a["id"])["links"], saved["links"])
+        self.assertEqual(self.store.get_links(workspace_b["id"])["links"], [])
+
+    def test_custom_types_and_statuses_are_project_scoped(self) -> None:
+        workspace = self.store.create("Настраиваемый проект")
+        updated = self.store.update_manifest(workspace["id"], {
+            "expected_revision": 1,
+            "card_types": [{"id": "theorem", "name": "Теорема"}],
+            "statuses": [{"id": "review", "name": "На проверке"}],
+        })
+        self.assertEqual(updated["card_types"], [{"id": "theorem", "name": "Теорема"}])
+        self.assertEqual(updated["statuses"], [{"id": "review", "name": "На проверке"}])
+
+    def test_export_is_explicit_and_contains_boards_and_links(self) -> None:
+        workspace = self.store.create("Экспорт")
+        self.store.create_board(workspace["id"], "Доска")
+        bundle = self.store.export_workspace(workspace["id"])
+        self.assertEqual(bundle["format"], "math-board-workspace")
+        self.assertEqual(len(bundle["boards"]), 1)
+        self.assertIn("links", bundle)
+
+    def test_import_legacy_project_copies_board_and_preserves_source(self) -> None:
+        workspace = self.store.create("Проект с импортом")
+        legacy_store = ProjectStore(self.root / "legacy-projects")
+        source_data = sample_board()
+        source_data["nodes"][0]["title"] = "Исходная карточка"
+        source = legacy_store.create("Старая доска", source_data)
+
+        imported = self.store.import_project(workspace["id"], legacy_store, source["id"])
+        self.assertEqual(imported["data"], source_data)
+        self.assertEqual(imported["source_project_id"], source["id"])
+        self.assertEqual(imported["source_project_name"], source["name"])
+        self.assertNotEqual(imported["id"], source["id"])
+        self.assertEqual(legacy_store.get(source["id"]), source)
+        self.assertEqual(self.store.get_board(workspace["id"], imported["id"])["data"], source_data)
+        self.assertEqual(self.store.list_boards(workspace["id"])[0]["source_project_id"], source["id"])
+
+    def test_import_legacy_project_rejects_duplicate_without_changing_workspace(self) -> None:
+        workspace = self.store.create("Без дубликатов")
+        legacy_store = ProjectStore(self.root / "legacy-projects")
+        source = legacy_store.create("Старая доска", sample_board())
+        first = self.store.import_project(workspace["id"], legacy_store, source["id"])
+        with self.assertRaisesRegex(ValueError, "already been added"):
+            self.store.import_project(workspace["id"], legacy_store, source["id"])
+        listed = self.store.list_boards(workspace["id"])
+        self.assertEqual([item["id"] for item in listed], [first["id"]])
+        self.assertEqual(legacy_store.get(source["id"]), source)
+
+    def test_workspace_storage_is_outside_repo_tree(self) -> None:
+        repo = self.root / "repository"
+        repo.mkdir()
+        store = self.store.__class__(repo.parent / "private-data" / "workspaces")
+        workspace = store.create("Не в репозитории")
+        self.assertFalse((repo / "workspaces").exists())
+        self.assertTrue((repo.parent / "private-data" / "workspaces" / workspace["id"] / "manifest.json").is_file())
+
+    def test_workspace_board_storage_rejects_symlinked_boards_directory(self) -> None:
+        workspace = self.store.create("Защита от symlink")
+        directory = self.root / "workspaces" / workspace["id"]
+        boards = directory / "boards"
+        outside = self.root / "outside"
+        outside.mkdir()
+        boards.rmdir()
+        try:
+            boards.symlink_to(outside, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("Directory symlinks are unavailable on this platform")
+        with self.assertRaisesRegex(ValueError, "Unsafe workspace boards directory"):
+            self.store.create_board(workspace["id"], "Не должна создаться")
+
+    def test_custom_card_code_fields_are_stored_as_data(self) -> None:
+        workspace = self.store.create("Код карточки")
+        board_data = sample_board()
+        board_data["nodes"][0].update({
+            "custom_html": "<button>Run</button>",
+            "custom_css": "button { color: red; }",
+            "custom_js": "document.querySelector('button').textContent = 'OK';",
+            "type_id": "interactive",
+            "status_id": "review",
+        })
+        board = self.store.create_board(workspace["id"], "Интерактивная", board_data)
+        stored = self.store.get_board(workspace["id"], board["id"])
+        self.assertEqual(stored["data"]["nodes"][0]["custom_js"], board_data["nodes"][0]["custom_js"])

@@ -54,7 +54,7 @@ def default_data_dir() -> Path:
 def ensure_storage_layout(root: Path) -> dict[str, Path]:
     """Create the standard private storage folders without touching contents."""
     root = root.expanduser().resolve()
-    folders = {name: root / name for name in ("projects", "backups", "settings", "logs")}
+    folders = {name: root / name for name in ("projects", "workspaces", "backups", "settings", "logs")}
     root.mkdir(parents=True, exist_ok=True)
     for directory in folders.values():
         directory.mkdir(parents=True, exist_ok=True)
@@ -109,6 +109,10 @@ def validate_board(data: Any) -> dict[str, Any]:
         tags = node.get("tags", [])
         if not isinstance(tags, list) or len(tags) > 100 or any(not isinstance(tag, str) or len(tag) > 200 for tag in tags):
             raise ValueError(f"nodes[{index}].tags must be an array of short strings")
+        for field, limit in (("type_id", 64), ("status_id", 64), ("custom_html", 500_000), ("custom_css", 500_000), ("custom_js", 500_000)):
+            value = node.get(field)
+            if value is not None and (not isinstance(value, str) or len(value) > limit):
+                raise ValueError(f"nodes[{index}].{field} must be a string of at most {limit} characters")
         for size_field in ("width", "height"):
             if node.get(size_field) is not None:
                 _finite_number(node[size_field], f"nodes[{index}].{size_field}", minimum=1, maximum=5_000)
@@ -163,6 +167,439 @@ def validate_board(data: Any) -> dict[str, Any]:
     if len(encoded) > MAX_BODY_BYTES:
         raise ValueError(f"Board exceeds the {MAX_BODY_BYTES // (1024 * 1024)} MB limit")
     return data
+
+
+class WorkspaceStore:
+    """Stores workspace metadata, boards, and inter-board links as separate files.
+
+    This store is intentionally independent from the legacy single-board ProjectStore.
+    It never reads from or writes to the repository tree.
+    """
+
+    def __init__(self, directory: Path):
+        self.directory = directory.expanduser().resolve()
+        self.directory.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.RLock()
+
+    @staticmethod
+    def _uuid(value: Any, label: str) -> str:
+        try:
+            return str(uuid.UUID(str(value)))
+        except (ValueError, AttributeError, TypeError) as exc:
+            raise ValueError(f"Invalid {label}") from exc
+
+    @staticmethod
+    def _safe_name(value: Any, label: str = "Name") -> str:
+        if not isinstance(value, str):
+            raise ValueError(f"{label} must be a string")
+        result = " ".join(value.split())
+        if not result or len(result) > PROJECT_NAME_LIMIT:
+            raise ValueError(f"{label} must contain 1–{PROJECT_NAME_LIMIT} characters")
+        return result
+
+    def _workspace_dir(self, workspace_id: str) -> Path:
+        safe_id = self._uuid(workspace_id, "workspace id")
+        path = self.directory / safe_id
+        if path.is_symlink() or path.parent != self.directory:
+            raise KeyError("Workspace not found")
+        if not path.is_dir():
+            raise KeyError("Workspace not found")
+        return path
+
+    @staticmethod
+    def _boards_dir(directory: Path) -> Path:
+        boards = directory / "boards"
+        if boards.is_symlink() or not boards.is_dir() or boards.resolve().parent != directory.resolve():
+            raise ValueError("Unsafe workspace boards directory")
+        return boards
+
+    @staticmethod
+    def _atomic_json(path: Path, payload: Any) -> None:
+        raw = json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False).encode("utf-8")
+        if len(raw) > MAX_BODY_BYTES:
+            raise ValueError("JSON document exceeds the size limit")
+        temp_name = None
+        try:
+            with tempfile.NamedTemporaryFile("wb", dir=path.parent, prefix=".tmp-", delete=False) as handle:
+                temp_name = handle.name
+                handle.write(raw)
+                handle.flush()
+                os.fsync(handle.fileno())
+            try:
+                os.chmod(temp_name, 0o600)
+            except OSError:
+                pass
+            os.replace(temp_name, path)
+        finally:
+            if temp_name and os.path.exists(temp_name):
+                os.unlink(temp_name)
+
+    @staticmethod
+    def _read_json(path: Path) -> Any:
+        if path.is_symlink() or path.parent.is_symlink() or path.resolve().parent != path.parent.resolve():
+            raise ValueError("Unsafe workspace file")
+        try:
+            if path.stat().st_size > MAX_BODY_BYTES:
+                raise ValueError("Workspace file exceeds the size limit")
+            return json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError as exc:
+            raise KeyError("Workspace resource not found") from exc
+        except json.JSONDecodeError as exc:
+            raise ValueError("Workspace file is damaged") from exc
+
+    def create(self, name: Any) -> dict[str, Any]:
+        title = self._safe_name(name, "Workspace name")
+        with self._lock:
+            workspace_id = str(uuid.uuid4())
+            directory = self.directory / workspace_id
+            directory.mkdir(mode=0o700)
+            (directory / "boards").mkdir(mode=0o700)
+            (directory / "assets").mkdir(mode=0o700)
+            now = utc_now()
+            manifest = {
+                "schema_version": 1, "id": workspace_id, "name": title,
+                "created_at": now, "updated_at": now, "revision": 1,
+                "board_ids": [],
+                "card_types": [{"id": "concept", "name": "Понятие"}, {"id": "task", "name": "Задача"}, {"id": "resource", "name": "Ресурс"}],
+                "statuses": [{"id": "draft", "name": "Не начато"}, {"id": "active", "name": "В работе"}, {"id": "done", "name": "Завершено"}],
+            }
+            self._atomic_json(directory / "manifest.json", manifest)
+            self._atomic_json(directory / "links.json", {"schema_version": 1, "links": []})
+            return manifest
+
+    def list(self) -> list[dict[str, Any]]:
+        items = []
+        with self._lock:
+            for directory in self.directory.iterdir():
+                if directory.is_symlink() or not directory.is_dir():
+                    continue
+                try:
+                    manifest = self._read_json(directory / "manifest.json")
+                    if self._uuid(manifest.get("id"), "workspace id") != directory.name:
+                        continue
+                    items.append({key: manifest[key] for key in ("id", "name", "created_at", "updated_at", "revision", "board_ids")})
+                except (OSError, ValueError, KeyError, TypeError):
+                    continue
+        return sorted(items, key=lambda item: item["updated_at"], reverse=True)
+
+    def get(self, workspace_id: str) -> dict[str, Any]:
+        with self._lock:
+            directory = self._workspace_dir(workspace_id)
+            manifest = self._read_json(directory / "manifest.json")
+            if manifest.get("id") != self._uuid(workspace_id, "workspace id"):
+                raise ValueError("Workspace identity mismatch")
+            return manifest
+
+    def update_manifest(self, workspace_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        with self._lock:
+            directory = self._workspace_dir(workspace_id)
+            manifest = self.get(workspace_id)
+            expected = payload.get("expected_revision")
+            if not _is_int(expected) or expected != manifest.get("revision"):
+                raise ProjectConflictError("Workspace was changed elsewhere. Reload it before saving.")
+            if "name" in payload:
+                manifest["name"] = self._safe_name(payload["name"], "Workspace name")
+            for field in ("card_types", "statuses"):
+                if field in payload:
+                    values = payload[field]
+                    if not isinstance(values, list) or len(values) > 200:
+                        raise ValueError(f"{field} must be an array with at most 200 entries")
+                    seen = set()
+                    normalized = []
+                    for item in values:
+                        if not isinstance(item, dict):
+                            raise ValueError(f"Invalid {field} entry")
+                        item_id = item.get("id")
+                        if not isinstance(item_id, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", item_id) or item_id in seen:
+                            raise ValueError(f"Invalid or duplicate {field} id")
+                        seen.add(item_id)
+                        normalized.append({"id": item_id, "name": self._safe_name(item.get("name"), f"{field} name")})
+                    manifest[field] = normalized
+            if not any(key in payload for key in ("name", "card_types", "statuses")):
+                raise ValueError("No workspace settings supplied")
+            manifest["revision"] += 1
+            manifest["updated_at"] = utc_now()
+            self._atomic_json(directory / "manifest.json", manifest)
+            return manifest
+
+    def list_boards(self, workspace_id: str) -> list[dict[str, Any]]:
+        with self._lock:
+            directory = self._workspace_dir(workspace_id)
+            manifest = self.get(workspace_id)
+            result = []
+            for board_id in manifest.get("board_ids", []):
+                try:
+                    board = self._read_json(self._boards_dir(directory) / f"{self._uuid(board_id, 'board id')}.json")
+                    summary = {"id": board["id"], "name": board["name"], "updated_at": board["updated_at"], "revision": board["revision"], "node_count": len(board["data"]["nodes"]), "edge_count": len(board["data"]["edges"])}
+                    if isinstance(board.get("source_project_id"), str):
+                        summary["source_project_id"] = board["source_project_id"]
+                        summary["source_project_name"] = board.get("source_project_name", "")
+                    result.append(summary)
+                except (OSError, ValueError, KeyError, TypeError):
+                    continue
+            return result
+
+    def create_board(
+        self,
+        workspace_id: str,
+        name: Any,
+        data: Any | None = None,
+        *,
+        source_project_id: str | None = None,
+        source_project_name: str | None = None,
+    ) -> dict[str, Any]:
+        title = self._safe_name(name, "Board name")
+        board_data = validate_board(data if data is not None else {"version": 3, "nodes": [], "edges": [], "nextId": 1, "nextEdgeId": 1, "view": {"panX": 0, "panY": 0, "zoom": 1}})
+        source_metadata: dict[str, str] = {}
+        if source_project_id is not None:
+            source_metadata = {
+                "source_project_id": self._uuid(source_project_id, "source project id"),
+                "source_project_name": self._safe_name(source_project_name, "Source project name"),
+            }
+        elif source_project_name is not None:
+            raise ValueError("Source project id is required when a source project name is supplied")
+        with self._lock:
+            directory = self._workspace_dir(workspace_id)
+            manifest = self.get(workspace_id)
+            board_id = str(uuid.uuid4())
+            now = utc_now()
+            board = {
+                "schema_version": 1, "id": board_id, "workspace_id": manifest["id"],
+                "name": title, "created_at": now, "updated_at": now,
+                "revision": 1, "data": board_data, **source_metadata,
+            }
+            self._atomic_json(self._boards_dir(directory) / f"{board_id}.json", board)
+            manifest["board_ids"].append(board_id)
+            manifest["revision"] += 1
+            manifest["updated_at"] = now
+            self._atomic_json(directory / "manifest.json", manifest)
+            return board
+
+    def import_project(self, workspace_id: str, project_store: ProjectStore, project_id: str) -> dict[str, Any]:
+        """Copy a legacy single-board project into a workspace without changing its source."""
+        source = project_store.get(project_id)
+        source_id = self._uuid(source.get("id"), "source project id")
+        source_name = self._safe_name(source.get("name"), "Source project name")
+        with self._lock:
+            manifest = self.get(workspace_id)
+            for board_id in manifest.get("board_ids", []):
+                try:
+                    existing = self.get_board(workspace_id, board_id)
+                except (KeyError, ValueError):
+                    continue
+                if existing.get("source_project_id") == source_id:
+                    raise ValueError("This existing project has already been added to the workspace")
+            # create_board validates and copies the source data into a new independent file.
+            return self.create_board(
+                workspace_id, source_name, source.get("data"),
+                source_project_id=source_id, source_project_name=source_name,
+            )
+
+    def get_board(self, workspace_id: str, board_id: str) -> dict[str, Any]:
+        with self._lock:
+            directory = self._workspace_dir(workspace_id)
+            safe_board_id = self._uuid(board_id, "board id")
+            manifest = self.get(workspace_id)
+            if safe_board_id not in manifest.get("board_ids", []):
+                raise KeyError("Board not found")
+            board = self._read_json(self._boards_dir(directory) / f"{safe_board_id}.json")
+            validate_board(board.get("data"))
+            if board.get("workspace_id") != manifest["id"] or board.get("id") != safe_board_id:
+                raise ValueError("Board identity mismatch")
+            return board
+
+    def update_board(self, workspace_id: str, board_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        with self._lock:
+            directory = self._workspace_dir(workspace_id)
+            board = self.get_board(workspace_id, board_id)
+            expected = payload.get("expected_revision")
+            if not _is_int(expected) or expected != board["revision"]:
+                raise ProjectConflictError("Board was changed elsewhere. Reload it before saving.")
+            if "name" in payload:
+                board["name"] = self._safe_name(payload["name"], "Board name")
+            if "data" in payload:
+                board["data"] = validate_board(payload["data"])
+            if not any(key in payload for key in ("name", "data")):
+                raise ValueError("No board changes supplied")
+            board["revision"] += 1
+            board["updated_at"] = utc_now()
+            self._atomic_json(self._boards_dir(directory) / f"{board['id']}.json", board)
+            return board
+
+    def delete_board(self, workspace_id: str, board_id: str) -> dict[str, Any]:
+        """Remove a board from the active workspace and archive its data and affected links.
+
+        Links pointing to or from the deleted board are removed from every workspace.
+        Before changing anything, a recovery package is written into the owning
+        workspace's private ``trash`` directory. Legacy source projects are never
+        touched: imported boards are independent copies.
+        """
+        with self._lock:
+            directory = self._workspace_dir(workspace_id)
+            manifest = self.get(workspace_id)
+            board = self.get_board(workspace_id, board_id)
+            safe_board_id = self._uuid(board_id, "board id")
+            board_path = self._boards_dir(directory) / f"{safe_board_id}.json"
+
+            link_updates: list[tuple[Path, dict[str, Any], dict[str, Any]]] = []
+            removed_links = 0
+            # Inspect all private workspace link files first. If one is damaged,
+            # abort before making changes rather than leaving partially dangling refs.
+            for other_dir in self.directory.iterdir():
+                if other_dir.is_symlink() or not other_dir.is_dir():
+                    continue
+                manifest_path = other_dir / "manifest.json"
+                links_path = other_dir / "links.json"
+                if not manifest_path.is_file() or manifest_path.is_symlink():
+                    continue
+                other_manifest = self._read_json(manifest_path)
+                other_id = self._uuid(other_manifest.get("id"), "workspace id")
+                if other_id != other_dir.name:
+                    continue
+                if not links_path.is_file() or links_path.is_symlink():
+                    raise ValueError(f"Cannot safely delete board: links file is missing in workspace {other_id}")
+                try:
+                    payload = self._read_json(links_path)
+                except (KeyError, ValueError) as exc:
+                    raise ValueError(f"Cannot safely delete board: links file is damaged in workspace {other_id}") from exc
+                if not isinstance(payload, dict) or not isinstance(payload.get("links"), list):
+                    raise ValueError(f"Cannot safely delete board: links file is invalid in workspace {other_id}")
+                kept = []
+                removed_here = 0
+                for link in payload["links"]:
+                    if not isinstance(link, dict) or not isinstance(link.get("source"), dict) or not isinstance(link.get("target"), dict):
+                        raise ValueError(f"Cannot safely delete board: malformed link in workspace {other_id}")
+                    matches = any(
+                        ref.get("workspace_id") == manifest["id"] and ref.get("board_id") == safe_board_id
+                        for ref in (link["source"], link["target"])
+                    )
+                    if matches:
+                        removed_here += 1
+                    else:
+                        kept.append(link)
+                if removed_here:
+                    updated = {**payload, "links": kept, "updated_at": utc_now()}
+                    link_updates.append((links_path, payload, updated))
+                    removed_links += removed_here
+
+            # Create an internal recovery package before changing active data.
+            trash_root = directory / "trash"
+            if trash_root.is_symlink():
+                raise ValueError("Unsafe workspace trash directory")
+            trash_root.mkdir(mode=0o700, exist_ok=True)
+            if trash_root.resolve().parent != directory.resolve():
+                raise ValueError("Unsafe workspace trash directory")
+            deletion_id = str(uuid.uuid4())
+            recovery_dir = trash_root / deletion_id
+            recovery_dir.mkdir(mode=0o700)
+            self._atomic_json(recovery_dir / "board.json", board)
+            self._atomic_json(recovery_dir / "manifest-before.json", manifest)
+            link_backup_dir = recovery_dir / "links-before"
+            if link_updates:
+                link_backup_dir.mkdir(mode=0o700)
+                for path, original, _updated in link_updates:
+                    workspace_name = path.parent.name
+                    self._atomic_json(link_backup_dir / f"{workspace_name}.json", original)
+            self._atomic_json(recovery_dir / "recovery.json", {
+                "schema_version": 1,
+                "workspace_id": manifest["id"],
+                "board_id": safe_board_id,
+                "board_name": board["name"],
+                "removed_links": removed_links,
+                "created_at": utc_now(),
+            })
+
+            original_manifest = dict(manifest)
+            original_manifest["board_ids"] = list(manifest.get("board_ids", []))
+            changed_paths: list[tuple[Path, dict[str, Any]]] = []
+            manifest_path = directory / "manifest.json"
+            manifest_changed = False
+            try:
+                for path, original, updated in link_updates:
+                    self._atomic_json(path, updated)
+                    changed_paths.append((path, original))
+                manifest["board_ids"] = [item for item in manifest.get("board_ids", []) if item != safe_board_id]
+                manifest["revision"] = int(manifest.get("revision", 0)) + 1
+                manifest["updated_at"] = utc_now()
+                self._atomic_json(manifest_path, manifest)
+                manifest_changed = True
+                board_path.unlink()
+            except Exception:
+                # Best-effort rollback from in-memory originals. The recovery
+                # package remains available even if the filesystem blocks rollback.
+                for path, original in reversed(changed_paths):
+                    try:
+                        self._atomic_json(path, original)
+                    except OSError:
+                        pass
+                if manifest_changed:
+                    try:
+                        self._atomic_json(manifest_path, original_manifest)
+                    except OSError:
+                        pass
+                if not board_path.exists():
+                    try:
+                        self._atomic_json(board_path, board)
+                    except OSError:
+                        pass
+                raise
+
+            return {
+                "deleted": True,
+                "workspace_id": manifest["id"],
+                "board_id": safe_board_id,
+                "board_name": board["name"],
+                "removed_links": removed_links,
+                "recovery_id": deletion_id,
+            }
+
+    def get_links(self, workspace_id: str) -> dict[str, Any]:
+        with self._lock:
+            directory = self._workspace_dir(workspace_id)
+            return self._read_json(directory / "links.json")
+
+    def set_links(self, workspace_id: str, payload: Any) -> dict[str, Any]:
+        if not isinstance(payload, dict) or not isinstance(payload.get("links"), list) or len(payload["links"]) > 50_000:
+            raise ValueError("Links must be an array")
+        normalized = []
+        ids = set()
+        for item in payload["links"]:
+            if not isinstance(item, dict):
+                raise ValueError("Invalid link entry")
+            link_id = self._uuid(item.get("id"), "link id")
+            if link_id in ids:
+                raise ValueError("Duplicate link id")
+            ids.add(link_id)
+            source = item.get("source")
+            target = item.get("target")
+            if not isinstance(source, dict) or not isinstance(target, dict):
+                raise ValueError("Each link requires source and target references")
+            source_ref = {"workspace_id": self._uuid(source.get("workspace_id"), "source workspace id"), "board_id": self._uuid(source.get("board_id"), "source board id"), "card_id": source.get("card_id")}
+            target_ref = {"workspace_id": self._uuid(target.get("workspace_id"), "target workspace id"), "board_id": self._uuid(target.get("board_id"), "target board id"), "card_id": target.get("card_id")}
+            for ref in (source_ref, target_ref):
+                if ref["card_id"] is not None and not _is_int(ref["card_id"]):
+                    raise ValueError("card_id must be a positive safe integer or null")
+            if source_ref["workspace_id"] != self._uuid(workspace_id, "workspace id"):
+                raise ValueError("A workspace link source must belong to the current workspace")
+            for ref in (source_ref, target_ref):
+                linked_board = self.get_board(ref["workspace_id"], ref["board_id"])
+                if ref["card_id"] is not None:
+                    node_ids = {node["id"] for node in linked_board["data"]["nodes"]}
+                    if ref["card_id"] not in node_ids:
+                        raise ValueError("Link refers to a card that does not exist")
+            normalized.append({"id": link_id, "kind": str(item.get("kind", "board"))[:32], "source": source_ref, "target": target_ref, "label": str(item.get("label", ""))[:500]})
+        with self._lock:
+            directory = self._workspace_dir(workspace_id)
+            result = {"schema_version": 1, "links": normalized, "updated_at": utc_now()}
+            self._atomic_json(directory / "links.json", result)
+            return result
+
+    def export_workspace(self, workspace_id: str) -> dict[str, Any]:
+        with self._lock:
+            directory = self._workspace_dir(workspace_id)
+            manifest = self.get(workspace_id)
+            boards = [self.get_board(workspace_id, board_id) for board_id in manifest["board_ids"]]
+            return {"format": "math-board-workspace", "format_version": 1, "manifest": manifest, "boards": boards, "links": self.get_links(workspace_id)}
 
 
 class ProjectConflictError(Exception):
@@ -463,6 +900,10 @@ class MathBoardHandler(SimpleHTTPRequestHandler):
         return self.server.store  # type: ignore[attr-defined]
 
     @property
+    def workspace_store(self) -> WorkspaceStore:
+        return self.server.workspace_store  # type: ignore[attr-defined]
+
+    @property
     def token(self) -> str:
         return self.server.auth_token  # type: ignore[attr-defined]
 
@@ -559,6 +1000,62 @@ class MathBoardHandler(SimpleHTTPRequestHandler):
         if not self._authorized():
             self._error(401, "Authorization required")
             return True
+        if path == "/api/workspaces" and method == "GET":
+            self._send_json(200, {"workspaces": self.workspace_store.list()})
+            return True
+        if path == "/api/workspaces" and method == "POST":
+            try:
+                payload = self._read_json()
+                if not isinstance(payload, dict): raise ValueError("Request body must be an object")
+                self._send_json(201, self.workspace_store.create(payload.get("name")))
+            except ValueError as exc: self._error(400, str(exc))
+            return True
+        workspace_match = re.fullmatch(r"/api/workspaces/([0-9a-fA-F-]{36})(?:/(boards|links|export|import-projects)(?:/([0-9a-fA-F-]{36}))?)?", path)
+        if workspace_match:
+            workspace_id, resource, child_id = workspace_match.groups()
+            try:
+                if resource is None and method == "GET":
+                    self._send_json(200, self.workspace_store.get(workspace_id))
+                elif resource is None and method == "PATCH":
+                    payload = self._read_json()
+                    if not isinstance(payload, dict): raise ValueError("Request body must be an object")
+                    self._send_json(200, self.workspace_store.update_manifest(workspace_id, payload))
+                elif resource == "boards" and child_id is None and method == "GET":
+                    self._send_json(200, {"boards": self.workspace_store.list_boards(workspace_id)})
+                elif resource == "boards" and child_id is None and method == "POST":
+                    payload = self._read_json()
+                    if not isinstance(payload, dict): raise ValueError("Request body must be an object")
+                    self._send_json(201, self.workspace_store.create_board(workspace_id, payload.get("name"), payload.get("data")))
+                elif resource == "boards" and child_id is not None and method == "GET":
+                    self._send_json(200, self.workspace_store.get_board(workspace_id, child_id))
+                elif resource == "boards" and child_id is not None and method == "PUT":
+                    payload = self._read_json()
+                    if not isinstance(payload, dict): raise ValueError("Request body must be an object")
+                    self._send_json(200, self.workspace_store.update_board(workspace_id, child_id, payload))
+                elif resource == "boards" and child_id is not None and method == "PATCH":
+                    payload = self._read_json()
+                    if not isinstance(payload, dict): raise ValueError("Request body must be an object")
+                    if set(payload) - {"name", "expected_revision"}:
+                        raise ValueError("Only the board name can be changed with PATCH")
+                    self._send_json(200, self.workspace_store.update_board(workspace_id, child_id, payload))
+                elif resource == "boards" and child_id is not None and method == "DELETE":
+                    self._send_json(200, self.workspace_store.delete_board(workspace_id, child_id))
+                elif resource == "links" and method == "GET":
+                    self._send_json(200, self.workspace_store.get_links(workspace_id))
+                elif resource == "links" and method == "PUT":
+                    self._send_json(200, self.workspace_store.set_links(workspace_id, self._read_json()))
+                elif resource == "export" and method == "GET":
+                    self._send_json(200, self.workspace_store.export_workspace(workspace_id))
+                elif resource == "import-projects" and child_id is not None and method == "POST":
+                    imported = self.workspace_store.import_project(workspace_id, self.store, child_id)
+                    self._send_json(201, imported)
+                else:
+                    self._error(405, "Method not allowed")
+            except KeyError as exc: self._error(404, str(exc) or "Workspace resource not found")
+            except ProjectConflictError as exc: self._error(409, str(exc))
+            except ValueError as exc: self._error(400, str(exc))
+            return True
+
         if path == "/api/projects" and method == "GET":
             self._send_json(200, {"projects": self.store.list()})
             return True
@@ -663,10 +1160,12 @@ class MathBoardServer(ThreadingHTTPServer):
         auth_token: str,
         allowed_origins: set[str],
         *,
+        workspace_store: WorkspaceStore | None = None,
         require_token_for_all: bool | None = None,
     ):
         super().__init__(address, MathBoardHandler)
         self.store = store
+        self.workspace_store = workspace_store or WorkspaceStore(store.directory.parent / "workspaces")
         self.auth_token = auth_token
         self.allowed_origins = allowed_origins
         self.require_token_for_all = bool(auth_token) if require_token_for_all is None else require_token_for_all
@@ -702,7 +1201,7 @@ def main() -> int:
     configured_dir = args.data_dir.expanduser().resolve()
     if configured_dir == default_dir:
         # The projects subfolder path is intentionally unchanged from earlier
-        # releases. Add sibling folders for future backups/settings/logs only.
+        # releases. Workspace data is a separate sibling tree, never part of the repository.
         ensure_storage_layout(default_storage_root())
         migration = migrate_legacy_projects(configured_dir)
         if any(migration.values()):
@@ -712,12 +1211,16 @@ def main() -> int:
                 f"invalid={migration['invalid']}, errors={migration['errors']}"
             )
     store = ProjectStore(configured_dir)
+    # Workspace content always uses the private per-user root, even when the
+    # legacy --data-dir override points somewhere else.
+    workspace_store = WorkspaceStore(default_storage_root() / "workspaces")
     server = MathBoardServer(
         (args.host, args.port), store, token, allowed_origins,
-        require_token_for_all=external_binding,
+        workspace_store=workspace_store, require_token_for_all=external_binding,
     )
     print(f"Math Board server: http://{args.host}:{args.port}/")
-    print(f"Project storage: {store.directory}")
+    print(f"Legacy project storage: {store.directory}")
+    print(f"Workspace storage: {workspace_store.directory}")
     if not external_binding:
         print(f"File:// pairing token (enter it in the app when prompted): {token}")
     else:

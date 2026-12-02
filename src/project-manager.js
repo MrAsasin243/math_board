@@ -29,6 +29,8 @@
   let revision = 0;
   let savedRevision = 0;
   let resumeAttempted = false;
+  let workspaceMode = false;
+  let initialProbePromise = null;
 
   const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, char => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
@@ -118,7 +120,7 @@
 
   function setServerAvailability(available, message = '') {
     serverAvailable = available;
-    button.disabled = false;
+    button.disabled = workspaceMode;
     button.textContent = available ? 'Проекты ▾' : 'Проекты · офлайн';
     button.title = available
       ? 'Открыть список серверных проектов'
@@ -196,7 +198,7 @@
   }
 
   function queueServerSave(snapshot) {
-    if (suspended || !currentProject) return;
+    if (suspended || workspaceMode || !currentProject) return;
     revision += 1;
     queuedSave = { revision, data: clone(snapshot) };
     clearTimeout(saveTimer);
@@ -291,6 +293,9 @@
   }
 
   async function resumeLastProject() {
+    // A saved multi-board session takes precedence over the legacy single-board
+    // resume marker. The workspace manager restores it after this probe finishes.
+    try { if (localStorage.getItem('math-board-active-workspace-v1')) return; } catch (_) { /* optional */ }
     let projectId = null;
     try { projectId = localStorage.getItem(LAST_PROJECT_KEY); } catch (_) { return; }
     if (!projectId) return;
@@ -498,9 +503,33 @@
     if (!control.contains(event.target)) closeMenu();
   });
 
+  // Shared authenticated request bridge for the multi-board workspace manager.
+  // The token remains private to this page session and is never persisted.
+  window.MathBoardProjectAPI = Object.freeze({
+    request,
+    get apiBase() { return apiBase; },
+    isServerAvailable: () => serverAvailable,
+    ready: () => initialProbePromise || Promise.resolve(false),
+    enterWorkspaceMode: async () => {
+      if (!workspaceMode) {
+        const flushed = await flushQueuedSave();
+        if (!flushed) throw new Error('Сначала необходимо сохранить текущий одиночный проект.');
+        workspaceMode = true;
+        button.disabled = true;
+        button.title = 'Отключено на время работы с многодосочным проектом';
+      }
+      return clone(app.getBoard());
+    },
+    leaveWorkspaceMode: () => {
+      workspaceMode = false;
+      button.disabled = !serverAvailable;
+      button.title = serverAvailable ? 'Открыть список серверных проектов' : 'Сервер недоступен';
+    }
+  });
+
   app.subscribe(queueServerSave);
   setServerAvailability(false, 'Проверка сервера…');
-  probeServer();
+  initialProbePromise = probeServer();
   window.addEventListener('online', probeServer);
   window.setInterval(() => {
     if (!serverAvailable) probeServer();

@@ -28,12 +28,15 @@ class BuildTests(unittest.TestCase):
         (self.root / "src" / "styles").mkdir(parents=True)
         (self.root / "src" / "vendor").mkdir(parents=True)
         (self.root / "src" / "graph").mkdir(parents=True)
+        (self.root / "src" / "data").mkdir(parents=True)
         (self.root / "src" / "modules").mkdir(parents=True)
         (self.root / "src" / "styles" / "app.css").write_text("body { color: white; }", encoding="utf-8")
         (self.root / "src" / "styles" / "katex.css").write_text("@font-face { font-family: KaTeX; }", encoding="utf-8")
         (self.root / "src" / "vendor" / "katex.js").write_text("window.katex = {};", encoding="utf-8")
         (self.root / "src" / "graph" / "geometry-core.js").write_text("window.MathBoardGeometry = {};", encoding="utf-8")
+        (self.root / "src" / "data" / "board-model.js").write_text("window.MathBoardDataModel = {};", encoding="utf-8")
         (self.root / "src" / "project-manager.js").write_text("window.projectManager = true;", encoding="utf-8")
+        (self.root / "src" / "workspace-manager.js").write_text("window.workspaceManager = true;", encoding="utf-8")
         for index, name in enumerate(APP_MODULES):
             if index == 0:
                 source = "(() => {\n// first module\n"
@@ -53,10 +56,13 @@ class BuildTests(unittest.TestCase):
         self.assertIn("@font-face { font-family: KaTeX; }", html)
         self.assertIn("window.katex = {};", html)
         self.assertIn("window.MathBoardGeometry = {};", html)
+        self.assertIn("window.MathBoardDataModel = {};", html)
         self.assertIn("window.MathBoard = Object.freeze({});", html)
         self.assertIn("window.projectManager = true;", html)
+        self.assertIn("window.workspaceManager = true;", html)
         self.assertLess(html.index("window.katex = {}"), html.index("window.MathBoardGeometry"))
-        self.assertLess(html.index("window.MathBoardGeometry"), html.index("// first module"))
+        self.assertLess(html.index("window.MathBoardGeometry"), html.index("window.MathBoardDataModel"))
+        self.assertLess(html.index("window.MathBoardDataModel"), html.index("// first module"))
         self.assertLess(html.index("// module 6"), html.index("window.MathBoard = Object.freeze"))
 
     def test_load_app_source_requires_complete_module_set(self) -> None:
@@ -81,6 +87,13 @@ class BuildTests(unittest.TestCase):
         (self.root / "src" / "graph" / "geometry-core.js").unlink()
         before = (self.root / "index.html").read_text(encoding="utf-8")
         with self.assertRaisesRegex(SystemExit, "geometry-core.js"):
+            build(self.root)
+        self.assertEqual((self.root / "index.html").read_text(encoding="utf-8"), before)
+
+    def test_missing_data_model_aborts_without_modifying_index(self) -> None:
+        (self.root / "src" / "data" / "board-model.js").unlink()
+        before = (self.root / "index.html").read_text(encoding="utf-8")
+        with self.assertRaisesRegex(SystemExit, "board-model.js"):
             build(self.root)
         self.assertEqual((self.root / "index.html").read_text(encoding="utf-8"), before)
 

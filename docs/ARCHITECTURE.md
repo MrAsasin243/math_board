@@ -124,3 +124,18 @@ GitHub Actions запускает те же проверки на push и pull r
 - Нет корзины для удалённых проектов.
 - Серверные проекты не синхронизируются между компьютерами автоматически.
 - Основные фрагменты `src/modules/` пока сохраняют общий IIFE и не являются ES-модулями. Их следует постепенно выделять в компоненты с явными зависимостями и отдельными тестами.
+
+## Multi-board workspace model
+
+The new workspace store is separate from the legacy single-board project store.
+Its private data root contains one directory per workspace, one JSON file per
+board, and a distinct `links.json` file. Workspace manifests own custom card
+categories and statuses. Link endpoints use stable IDs and may reference a board
+in another workspace. The repository contains only application source; runtime
+workspace data is stored in the user's application data directory and excluded
+from Git by `.gitignore`.
+
+The workspace API is additive at this stage. Existing `/api/projects` behavior
+is retained until the client-side project manager is migrated. Workspace export
+is explicit and returns a portable JSON bundle; no project data is automatically
+copied into the repository or uploaded to GitHub.

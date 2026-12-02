@@ -354,3 +354,13 @@ Python 3.10+ требуется только для локального сер�
 ## Лицензия
 
 Лицензия самого Math Board пока не определена. Перед тем как разрешать повторное использование проекта, добавьте выбранную лицензию в корневой файл `LICENSE`. Встроенный KaTeX 0.16.27 распространяется по лицензии MIT; его уведомление сохранено в `index.html` и исходных ресурсах.
+
+### Multi-board workspaces
+
+Use the separate **«Рабочие пространства»** menu for projects containing multiple boards. A workspace can contain any number of independently stored boards. Create, open, rename and switch boards without replacing other boards in the project. The legacy **«Проекты»** menu remains available for the older single-board project format.
+
+Cards can link to a board or to a particular card in another board, including a board in another workspace. Links are stored separately from board JSON. The link icon on a card opens the target. Each board is autosaved independently; switching is blocked when the current board cannot be saved.
+
+The **«Экспорт JSON»** command explicitly downloads a workspace bundle containing the manifest, boards and links. No project data is uploaded to GitHub. Workspace and board deletion is intentionally not exposed yet.
+
+Custom card types/statuses are stored in the workspace manifest and will be connected to the editor in the next stage. HTML/CSS/JS fields are accepted as data by the server, but the editor and sandboxed preview are not implemented yet; user code is not executed.

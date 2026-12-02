@@ -25,6 +25,8 @@ ASSETS = (
 )
 GEOMETRY_START = "<!-- MATH_BOARD_GEOMETRY_CORE_START -->"
 GEOMETRY_END = "<!-- MATH_BOARD_GEOMETRY_CORE_END -->"
+DATA_MODEL_START = "<!-- MATH_BOARD_DATA_MODEL_START -->"
+DATA_MODEL_END = "<!-- MATH_BOARD_DATA_MODEL_END -->"
 APP_START = "<!-- MATH_BOARD_APP_JS_START -->"
 APP_END = "<!-- MATH_BOARD_APP_JS_END -->"
 MANAGER_START = "<!-- MATH_BOARD_PROJECT_MANAGER_START -->"
@@ -40,6 +42,20 @@ def replace_marked_region(html: str, start: str, end: str, replacement: str) -> 
         raise RuntimeError(f"Markers are out of order: {start} / {end}")
     end_after = end_at + len(end)
     return html[:start_at] + start + "\n" + replacement + "\n" + end + html[end_after:]
+
+
+def ensure_marked_region(html: str, start: str, end: str, before: str, label: str) -> str:
+    has_start = start in html
+    has_end = end in html
+    if has_start != has_end:
+        raise RuntimeError(f"Incomplete {label} marker pair.")
+    if has_start:
+        if html.count(start) != 1 or html.count(end) != 1 or html.index(end) < html.index(start):
+            raise RuntimeError(f"Ambiguous or out-of-order {label} markers.")
+        return html
+    if html.count(before) != 1:
+        raise RuntimeError(f"Cannot insert {label}: application JavaScript marker is missing or ambiguous.")
+    return html.replace(before, start + "\n" + end + "\n" + before, 1)
 
 
 def render_asset(tag: str, attrs: str, content: str) -> str:
@@ -78,27 +94,39 @@ def render_html(root: Path = ROOT) -> str:
     geometry_source = root / "src" / "graph" / "geometry-core.js"
     if not geometry_source.is_file():
         raise SystemExit("Missing required source: src/graph/geometry-core.js.")
-    if GEOMETRY_START not in html and GEOMETRY_END not in html:
-        if html.count(APP_START) != 1:
-            raise RuntimeError("Cannot insert geometry core: application JavaScript marker is missing or ambiguous.")
-        html = html.replace(APP_START, GEOMETRY_START + "\n" + GEOMETRY_END + "\n" + APP_START, 1)
+    html = ensure_marked_region(html, GEOMETRY_START, GEOMETRY_END, APP_START, "geometry core")
     geometry = geometry_source.read_text(encoding="utf-8").rstrip()
     html = replace_marked_region(
         html, GEOMETRY_START, GEOMETRY_END,
         render_asset("script", ' id="math-board-geometry-core"', geometry),
     )
 
+    model_source = root / "src" / "data" / "board-model.js"
+    if not model_source.is_file():
+        raise SystemExit("Missing required source: src/data/board-model.js.")
+    html = ensure_marked_region(html, DATA_MODEL_START, DATA_MODEL_END, APP_START, "data model")
+    model = model_source.read_text(encoding="utf-8").rstrip()
+    html = replace_marked_region(
+        html, DATA_MODEL_START, DATA_MODEL_END,
+        render_asset("script", ' id="math-board-data-model"', model),
+    )
+
     app_source = load_app_source(root)
     html = replace_marked_region(html, APP_START, APP_END, render_asset("script", "", app_source))
 
     manager_source = root / "src" / "project-manager.js"
+    workspace_source = root / "src" / "workspace-manager.js"
     if not manager_source.is_file():
         raise SystemExit("Missing required source: src/project-manager.js.")
+    if not workspace_source.is_file():
+        raise SystemExit("Missing required source: src/workspace-manager.js.")
     manager = manager_source.read_text(encoding="utf-8").rstrip()
-    html = replace_marked_region(
-        html, MANAGER_START, MANAGER_END,
+    workspace_manager = workspace_source.read_text(encoding="utf-8").rstrip()
+    manager_bundle = "\n".join((
         render_asset("script", ' id="math-board-project-manager"', manager),
-    )
+        render_asset("script", ' id="math-board-workspace-manager"', workspace_manager),
+    ))
+    html = replace_marked_region(html, MANAGER_START, MANAGER_END, manager_bundle)
     return html
 
 
