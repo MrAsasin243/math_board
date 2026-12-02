@@ -8,7 +8,10 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from server import MathBoardServer, ProjectConflictError, ProjectStore, validate_board
+from server import (
+    MathBoardServer, ProjectConflictError, ProjectStore, default_data_dir,
+    default_storage_root, ensure_storage_layout, migrate_legacy_projects, validate_board,
+)
 
 
 def sample_board() -> dict:
@@ -236,6 +239,73 @@ class ProjectStoreTests(unittest.TestCase):
         with self.assertRaises(ProjectConflictError):
             self.store.update(created["id"], name="Stale", expected_revision=1)
         self.assertEqual(self.store.get(created["id"])["name"], "Changed")
+
+
+class StorageMigrationTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.legacy = self.root / "old-repository" / "projects"
+        self.private = self.root / "AppData" / "MathBoard" / "projects"
+        self.legacy.mkdir(parents=True)
+
+    def tearDown(self) -> None:
+        self.temp.cleanup()
+
+    def test_default_project_path_remains_inside_stable_storage_root(self) -> None:
+        self.assertEqual(default_data_dir(), default_storage_root() / "projects")
+
+    def test_storage_layout_adds_sibling_directories_without_touching_projects(self) -> None:
+        existing = self.private / "keep-me.json"
+        self.private.mkdir(parents=True)
+        existing.write_text("user data", encoding="utf-8")
+        folders = ensure_storage_layout(self.private.parent)
+        self.assertEqual(set(folders), {"projects", "backups", "settings", "logs"})
+        self.assertTrue(all(path.is_dir() for path in folders.values()))
+        self.assertEqual(existing.read_text(encoding="utf-8"), "user data")
+
+    def test_migration_copies_valid_project_and_keeps_source(self) -> None:
+        source_store = ProjectStore(self.legacy)
+        project = source_store.create("Старый проект", sample_board())
+        source_file = self.legacy / f"{project['id']}.json"
+        original = source_file.read_bytes()
+
+        stats = migrate_legacy_projects(self.private, [self.legacy])
+
+        self.assertEqual(stats["copied"], 1)
+        self.assertEqual(stats["conflicts"], 0)
+        self.assertTrue(source_file.is_file())
+        self.assertEqual(source_file.read_bytes(), original)
+        self.assertEqual(ProjectStore(self.private).get(project["id"])["name"], "Старый проект")
+
+    def test_migration_is_idempotent_and_never_overwrites_destination(self) -> None:
+        source_store = ProjectStore(self.legacy)
+        project = source_store.create("Оригинал", sample_board())
+        target_file = self.private / f"{project['id']}.json"
+        self.private.mkdir(parents=True)
+        changed = dict(project)
+        changed["name"] = "Уже существующая версия"
+        target_file.write_text(json.dumps(changed, ensure_ascii=False), encoding="utf-8")
+
+        stats = migrate_legacy_projects(self.private, [self.legacy])
+
+        self.assertEqual(stats["copied"], 0)
+        self.assertEqual(stats["conflicts"], 1)
+        self.assertEqual(ProjectStore(self.private).get(project["id"])["name"], "Уже существующая версия")
+        self.assertEqual(source_store.get(project["id"])["name"], "Оригинал")
+
+    def test_migration_ignores_standalone_exports_and_invalid_projects(self) -> None:
+        (self.legacy / "физика.json").write_text(json.dumps(sample_board(), ensure_ascii=False), encoding="utf-8")
+        invalid_id = "00000000-0000-4000-8000-000000000001"
+        (self.legacy / f"{invalid_id}.json").write_text("{broken", encoding="utf-8")
+
+        stats = migrate_legacy_projects(self.private, [self.legacy])
+
+        self.assertEqual(stats["copied"], 0)
+        self.assertEqual(stats["invalid"], 1)
+        self.assertTrue((self.legacy / "физика.json").is_file())
+        self.assertTrue((self.legacy / f"{invalid_id}.json").is_file())
+        self.assertEqual(list(self.private.glob("*.json")), [])
 
 
 class ApiTests(unittest.TestCase):

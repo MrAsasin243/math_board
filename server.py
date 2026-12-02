@@ -35,13 +35,30 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
-def default_data_dir() -> Path:
+def default_storage_root() -> Path:
+    """Return the per-user storage root, always outside the repository."""
     if os.name == "nt":
         base = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
-        return base / "MathBoard" / "projects"
+        return base / "MathBoard"
     if sys.platform == "darwin":
-        return Path.home() / "Library" / "Application Support" / "MathBoard" / "projects"
-    return Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "math_board" / "projects"
+        return Path.home() / "Library" / "Application Support" / "MathBoard"
+    return Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "math_board"
+
+
+def default_data_dir() -> Path:
+    # Keep this exact path stable: previous Math Board versions already stored
+    # their server projects here. Do not rename or move this directory.
+    return default_storage_root() / "projects"
+
+
+def ensure_storage_layout(root: Path) -> dict[str, Path]:
+    """Create the standard private storage folders without touching contents."""
+    root = root.expanduser().resolve()
+    folders = {name: root / name for name in ("projects", "backups", "settings", "logs")}
+    root.mkdir(parents=True, exist_ok=True)
+    for directory in folders.values():
+        directory.mkdir(parents=True, exist_ok=True)
+    return folders
 
 
 def _is_int(value: Any) -> bool:
@@ -321,6 +338,120 @@ class ProjectStore:
             path.unlink()
 
 
+def _write_new_file_without_overwrite(destination: Path, raw: bytes) -> bool:
+    """Install bytes atomically where possible; never replace an existing path."""
+    temporary_name: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile("wb", dir=destination.parent, prefix=".migration-", delete=False) as handle:
+            temporary_name = handle.name
+            handle.write(raw)
+            handle.flush()
+            os.fsync(handle.fileno())
+        try:
+            os.chmod(temporary_name, 0o600)
+        except OSError:
+            pass
+        try:
+            # Hard-link creation is atomic and fails rather than replacing an
+            # existing file (including a file created by another process).
+            os.link(temporary_name, destination)
+            return True
+        except FileExistsError:
+            return False
+        except OSError:
+            # Some filesystems disallow hard links. O_EXCL still guarantees
+            # that an existing destination is never overwritten.
+            try:
+                descriptor = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            except FileExistsError:
+                return False
+            try:
+                with os.fdopen(descriptor, "wb") as handle:
+                    handle.write(raw)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                return True
+            except Exception:
+                try:
+                    destination.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                raise
+    finally:
+        if temporary_name and os.path.exists(temporary_name):
+            os.unlink(temporary_name)
+
+
+def legacy_project_directories(app_root: Path = APP_ROOT) -> list[Path]:
+    """Known in-repository locations used by early/local development setups."""
+    return [app_root / "projects", app_root / "data" / "projects", app_root / "data"]
+
+
+def migrate_legacy_projects(destination: Path, sources: list[Path] | None = None) -> dict[str, int]:
+    """Copy valid legacy project files into private storage without deleting or overwriting.
+
+    Only UUID-named Math Board server-project JSON files are eligible. Standalone
+    board exports (for example ``физика.json``), settings, and unrelated files are
+    deliberately left where they are.
+    """
+    target = destination.expanduser().resolve()
+    target.mkdir(parents=True, exist_ok=True)
+    stats = {"copied": 0, "conflicts": 0, "invalid": 0, "errors": 0}
+    seen_sources: set[Path] = set()
+
+    for source_dir in (sources if sources is not None else legacy_project_directories()):
+        try:
+            if source_dir.is_symlink() or not source_dir.is_dir():
+                continue
+            source_root = source_dir.resolve()
+            if source_root == target or source_root in seen_sources:
+                continue
+            seen_sources.add(source_root)
+        except OSError:
+            stats["errors"] += 1
+            continue
+
+        try:
+            candidates = sorted(source_root.glob("*.json"))
+        except OSError:
+            stats["errors"] += 1
+            continue
+
+        for source in candidates:
+            try:
+                if source.is_symlink() or not source.is_file():
+                    stats["invalid"] += 1
+                    continue
+                try:
+                    project_id = str(uuid.UUID(source.stem))
+                except (ValueError, AttributeError, TypeError):
+                    # Do not treat arbitrary JSON exports as server projects.
+                    continue
+                if source.stem != project_id:
+                    stats["invalid"] += 1
+                    continue
+                if source.stat().st_size > MAX_BODY_BYTES + 64_000:
+                    stats["invalid"] += 1
+                    continue
+                raw = source.read_bytes()
+                payload = json.loads(raw.decode("utf-8"))
+                metadata = ProjectStore._metadata(payload)
+                if metadata["id"] != project_id:
+                    stats["invalid"] += 1
+                    continue
+                destination_file = target / f"{project_id}.json"
+                if _write_new_file_without_overwrite(destination_file, raw):
+                    stats["copied"] += 1
+                else:
+                    stats["conflicts"] += 1
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError, TypeError, KeyError):
+                stats["invalid"] += 1
+            except Exception:
+                stats["errors"] += 1
+
+    return stats
+
+
 class MathBoardHandler(SimpleHTTPRequestHandler):
     server_version = "MathBoard/1.0"
 
@@ -567,7 +698,20 @@ def main() -> int:
         token = secrets.token_urlsafe(32)
     origins_text = os.environ.get("MATH_BOARD_ALLOWED_ORIGINS", "null")
     allowed_origins = {origin.strip() for origin in origins_text.split(",") if origin.strip()}
-    store = ProjectStore(args.data_dir)
+    default_dir = default_data_dir().expanduser().resolve()
+    configured_dir = args.data_dir.expanduser().resolve()
+    if configured_dir == default_dir:
+        # The projects subfolder path is intentionally unchanged from earlier
+        # releases. Add sibling folders for future backups/settings/logs only.
+        ensure_storage_layout(default_storage_root())
+        migration = migrate_legacy_projects(configured_dir)
+        if any(migration.values()):
+            print(
+                "Legacy project import: "
+                f"copied={migration['copied']}, conflicts={migration['conflicts']}, "
+                f"invalid={migration['invalid']}, errors={migration['errors']}"
+            )
+    store = ProjectStore(configured_dir)
     server = MathBoardServer(
         (args.host, args.port), store, token, allowed_origins,
         require_token_for_all=external_binding,
